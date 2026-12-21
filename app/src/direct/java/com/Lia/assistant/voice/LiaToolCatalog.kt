@@ -1,0 +1,125 @@
+package com.Lia.assistant.voice
+
+import org.json.JSONArray
+
+object LiaToolCatalog {
+    fun declarations(): JSONArray = JSONArray().apply {
+        put(
+            functionDecl(
+                name = "open_app",
+                description = "Open an installed app by its display name.",
+                params = mapOf("app_name" to "App display name"),
+                required = listOf("app_name")
+            )
+        )
+        put(
+            functionDecl(
+                name = "call_contact",
+                description = "Place a phone call or open the dialer for a contact name or phone number.",
+                params = mapOf("target" to "Contact name or phone number"),
+                required = listOf("target")
+            )
+        )
+        put(
+            functionDecl(
+                name = "message_contact",
+                description = "Send an SMS or WhatsApp message to a contact or phone number.",
+                params = mapOf(
+                    "target" to "Contact name or phone number",
+                    "message" to "Message text",
+                    "channel" to "'whatsapp' or 'sms'"
+                ),
+                required = listOf("target", "message")
+            )
+        )
+        put(
+            functionDecl(
+                name = "read_screen",
+                description = "Read visible UI elements on the active screen via Accessibility.",
+                params = emptyMap()
+            )
+        )
+        put(
+            functionDecl(
+                name = "tap_text",
+                description = "Tap a button or element matching the given visible text.",
+                params = mapOf("text" to "Visible label or content description"),
+                required = listOf("text")
+            )
+        )
+        put(
+            functionDecl(
+                name = "type_text",
+                description = "Type text into the currently focused input field.",
+                params = mapOf("text" to "Text to type"),
+                required = listOf("text")
+            )
+        )
+        put(
+            functionDecl(
+                name = "scroll_screen",
+                description = "Scroll the active screen down or up.",
+                params = mapOf("direction" to "'down' or 'up'")
+            )
+        )
+        put(functionDecl(name = "go_back", description = "Press the Android Back button."))
+        put(functionDecl(name = "go_home", description = "Return to the Android home screen."))
+        put(
+            functionDecl(
+                name = "execute_social_media_task",
+                description = "Prepare or publish an Instagram or Facebook post, reel, or story. PUBLISH mode always pauses for user confirmation before the irreversible tap.",
+                params = mapOf(
+                    "platform" to "INSTAGRAM or FACEBOOK",
+                    "action" to "CREATE_POST, CREATE_REEL, CREATE_STORY, or TEXT_POST",
+                    "media_uri" to "content:// URI shared to Lia",
+                    "caption" to "Post caption text",
+                    "mode" to "DRAFT or PUBLISH",
+                    "target_account" to "Optional target handle"
+                ),
+                required = listOf("platform", "action", "mode")
+            )
+        )
+        put(
+            functionDecl(
+                name = "social_media_task_control",
+                description = "Control an active social media task. ONLY call command='CONFIRM' after the user has explicitly said yes to publishing.",
+                params = mapOf(
+                    "command" to "CONFIRM, REJECT, RESUME, CANCEL, or STATUS",
+                    "task_id" to "Active task ID"
+                ),
+                required = listOf("command")
+            )
+        )
+        put(
+            functionDecl(
+                name = "execute_whatsapp_task",
+                description = "Run a WhatsApp helper action such as reading unread notifications, sending a message, reading/searching/muting/unmuting a chat, or marking read.",
+                params = mapOf(
+                    "action" to "READ_UNREAD, SEND_MESSAGE, READ_CHAT, SEARCH_CHAT, MUTE_CHAT, UNMUTE_CHAT, or MARK_READ",
+                    "target" to "Contact name or phone number",
+                    "message" to "Message text for SEND_MESSAGE"
+                ),
+                required = listOf("action")
+            )
+        )
+        put(
+            functionDecl(
+                name = "whatsapp_task_control",
+                description = "Control or confirm a pending WhatsApp task. Only call CONFIRM after the user explicitly says yes.",
+                params = mapOf(
+                    "command" to "CONFIRM, CANCEL, or STATUS",
+                    "task_id" to "Task ID"
+                ),
+                required = listOf("command")
+            )
+        )
+        put(
+            functionDecl(
+                name = "build_website",
+                description = "Launch the 3D Website Forge to design and generate a live interactive animated website from a prompt.",
+                params = mapOf("prompt" to "Detailed description of the website to build"),
+                required = listOf("prompt")
+            )
+        )
+    }
+}

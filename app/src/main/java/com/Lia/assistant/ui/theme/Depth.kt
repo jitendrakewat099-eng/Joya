@@ -1,0 +1,149 @@
+package com.Lia.assistant.ui.theme
+
+import android.content.Context
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import kotlin.math.sin
+
+data class DeviceTilt(val x: Float = 0f, val y: Float = 0f)
+
+@Composable
+fun rememberDeviceTilt(enabled: Boolean = true): State<DeviceTilt> {
+    val reducedMotion = LocalNovaReducedMotion.current
+    val context = LocalContext.current
+    val state = remember { mutableStateOf(DeviceTilt()) }
+
+    DisposableEffect(context, enabled && !reducedMotion) {
+        if (!enabled || reducedMotion) {
+            state.value = DeviceTilt()
+            return@DisposableEffect onDispose {}
+        }
+        val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+        val accel = sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+        if (sensorManager == null || accel == null) {
+            return@DisposableEffect onDispose {}
+        }
+        var filteredX = 0f
+        var filteredY = 0f
+        val alpha = 0.12f
+        val listener = object : SensorEventListener {
+            override fun onSensorChanged(event: SensorEvent) {
+                val nx = (event.values[0] / 9.81f).coerceIn(-1f, 1f)
+                val ny = (event.values[1] / 9.81f).coerceIn(-1f, 1f)
+                filteredX += alpha * (nx - filteredX)
+                filteredY += alpha * (ny - filteredY)
+                state.value = DeviceTilt(x = -filteredX, y = filteredY)
+            }
+
+            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+        }
+        sensorManager.registerListener(listener, accel, SensorManager.SENSOR_DELAY_GAME)
+        onDispose {
+            sensorManager.unregisterListener(listener)
+        }
+    }
+    return state
+}
+
+private data class StarPoint(val xFrac: Float, val yFrac: Float, val radius: Float, val alpha: Float)
+
+private val NightStars: List<StarPoint> = List(54) { idx ->
+    val f = idx.toFloat()
+    val x = ((sin(f * 12.9898f) * 43758.5453f) % 1f + 1f) % 1f
+    val y = ((sin(f * 78.233f) * 24634.6345f) % 1f + 1f) % 1f
+    val r = 0.8f + (idx % 3) * 0.55f
+    val a = 0.12f + (idx % 5) * 0.08f
+    StarPoint(x, y, r, a)
+}
+
+fun Modifier.nightSky(
+    ambientTint: Color? = null,
+    tiltX: Float = 0f,
+    tiltY: Float = 0f
+): Modifier = composed {
+    val colors = LocalNovaColors.current
+    val effectiveTint = ambientTint ?: colors.accent
+    drawBehind {
+        drawRect(
+            brush = Brush.verticalGradient(
+                colors = listOf(colors.backgroundGradientTop, colors.background)
+            )
+        )
+        // Soft ambient light field
+        val glowCenter = Offset(
+            x = size.width * 0.5f + tiltX * 18.dp.toPx(),
+            y = size.height * 0.34f + tiltY * 14.dp.toPx()
+        )
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    effectiveTint.copy(alpha = if (colors.isDark) 0.18f else 0.10f),
+                    Color.Transparent
+                ),
+                center = glowCenter,
+                radius = size.width * 0.82f
+            ),
+            radius = size.width * 0.82f,
+            center = glowCenter
+        )
+        // Sparse star field with subtle tilt parallax
+        val starColor = if (colors.isDark) colors.textPrimary else colors.accent
+        NightStars.forEachIndexed { idx, star ->
+            val depth = 0.35f + (idx % 3) * 0.3f
+            val sx = ((star.xFrac * size.width) + tiltX * 10.dp.toPx() * depth)
+                .mod(size.width)
+            val sy = ((star.yFrac * size.height) + tiltY * 8.dp.toPx() * depth)
+                .mod(size.height)
+            drawCircle(
+                color = starColor.copy(alpha = if (colors.isDark) star.alpha else star.alpha * 0.35f),
+                radius = star.radius.dp.toPx(),
+                center = Offset(sx, sy)
+            )
+        }
+    }
+}
+
+fun Modifier.depthSurface(
+    shape: Shape,
+    elevation: Dp = 6.dp
+): Modifier = composed {
+    val colors = LocalNovaColors.current
+    shadow(
+        elevation = elevation,
+        shape = shape,
+        ambientColor = colors.depthShadow,
+        spotColor = colors.depthShadow
+    ).drawWithContent {
+        drawContent()
+        // Subtle top rim highlight line
+        drawRoundRect(
+            brush = Brush.verticalGradient(
+                colors = listOf(colors.rimLight, Color.Transparent),
+                startY = 0f,
+                endY = 18.dp.toPx()
+            ),
+            cornerRadius = CornerRadius(20.dp.toPx(), 20.dp.toPx()),
+            alpha = 0.45f
+        )
+    }
+}

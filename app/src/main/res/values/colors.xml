@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="lia_night">#FF06050E</color>
+    <color name="lia_indigo_top">#FF15113A</color>
+    <color name="lia_marigold">#FFFFB547</color>
+    <color name="lia_lotus">#FFFF6FAE</color>
+    <color name="lia_lagoon">#FF3FE0D0</color>
+    <color name="black">#FF000000</color>
+    <color name="white">#FFFFFFFF</color>
+</resources>

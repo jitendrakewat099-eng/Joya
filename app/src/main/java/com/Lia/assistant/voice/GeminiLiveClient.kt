@@ -1,0 +1,237 @@
+package com.Lia.assistant.voice
+
+import android.util.Base64
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okio.ByteString
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.concurrent.TimeUnit
+
+class GeminiLiveClient(
+    private val apiKey: String,
+    private val listener: Listener
+) {
+    companion object {
+        const val MODEL = "models/gemini-3.1-flash-live-preview"
+        private const val WS_BASE =
+            "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
+        const val AUDIO_MIME_TYPE = "audio/pcm;rate=16000"
+    }
+
+    interface Listener {
+        fun onSetupComplete()
+        fun onAudioChunk(bytes: ByteArray)
+        fun onInputTranscript(text: String)
+        fun onOutputTranscript(text: String)
+        fun onToolCall(id: String, name: String, args: JSONObject)
+        fun onTurnComplete()
+        fun onInterrupted()
+        fun onError(message: String)
+        fun onClosed()
+    }
+
+    private val client: OkHttpClient = OkHttpClient.Builder()
+        .readTimeout(0, TimeUnit.MILLISECONDS)
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .pingInterval(20, TimeUnit.SECONDS)
+        .build()
+
+    private val deduplicator = ToolCallDeduplicator()
+
+    @Volatile
+    private var webSocket: WebSocket? = null
+
+    @Volatile
+    private var closedByClient = false
+
+    fun connect(systemInstruction: String, voiceName: String = "Aoede") {
+        val cleanKey = apiKey.trim()
+        if (cleanKey.isEmpty()) {
+            listener.onError("Gemini API key is missing. Add it in Settings.")
+            return
+        }
+        closedByClient = false
+        deduplicator.clear()
+
+        val request = Request.Builder()
+            .url("$WS_BASE?key=$cleanKey")
+            .build()
+
+        webSocket = client.newWebSocket(request, object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                val setupPayload = buildSetupPayload(systemInstruction, voiceName)
+                webSocket.send(setupPayload.toString())
+            }
+
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                handleIncomingJson(text)
+            }
+
+            override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                handleIncomingJson(bytes.utf8())
+            }
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                if (!closedByClient) {
+                    val codeInfo = response?.code?.let { " (HTTP $it)" }.orEmpty()
+                    val reason = when (response?.code) {
+                        401, 403 -> "Authentication failed$codeInfo. Check your Gemini API key."
+                        404 -> "Live model unavailable$codeInfo."
+                        429 -> "Rate limit reached$codeInfo. Try again shortly."
+                        else -> "Connection interrupted$codeInfo."
+                    }
+                    listener.onError(reason)
+                }
+            }
+
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                listener.onClosed()
+            }
+        })
+    }
+
+    fun sendAudio(pcmBytes: ByteArray): Boolean {
+        val ws = webSocket ?: return false
+        if (pcmBytes.isEmpty()) return false
+        val encoded = Base64.encodeToString(pcmBytes, Base64.NO_WRAP)
+        val msg = JSONObject().put(
+            "realtimeInput",
+            JSONObject().put(
+                "audio",
+                JSONObject()
+                    .put("mimeType", AUDIO_MIME_TYPE)
+                    .put("data", encoded)
+            )
+        )
+        return ws.send(msg.toString())
+    }
+
+    fun sendToolResponse(id: String, name: String, resultJson: JSONObject): Boolean {
+        val ws = webSocket ?: return false
+        val responseEntry = JSONObject()
+            .put("id", id)
+            .put("name", name)
+            .put("response", resultJson)
+        val msg = JSONObject().put(
+            "toolResponse",
+            JSONObject().put("functionResponses", JSONArray().put(responseEntry))
+        )
+        return ws.send(msg.toString())
+    }
+
+    fun disconnect() {
+        closedByClient = true
+        val ws = webSocket
+        webSocket = null
+        ws?.close(1000, "Session ended")
+    }
+
+    private fun buildSetupPayload(systemInstruction: String, voiceName: String): JSONObject {
+        val declarations = LiaToolCatalog.declarations()
+        val setup = JSONObject()
+            .put("model", MODEL)
+            .put(
+                "generationConfig",
+                JSONObject()
+                    .put("responseModalities", JSONArray().put("AUDIO"))
+                    .put(
+                        "speechConfig",
+                        JSONObject().put(
+                            "voiceConfig",
+                            JSONObject().put(
+                                "prebuiltVoiceConfig",
+                                JSONObject().put("voiceName", voiceName.ifBlank { "Aoede" })
+                            )
+                        )
+                    )
+            )
+            .put(
+                "systemInstruction",
+                JSONObject().put(
+                    "parts",
+                    JSONArray().put(JSONObject().put("text", systemInstruction))
+                )
+            )
+            .put("inputAudioTranscription", JSONObject())
+            .put("outputAudioTranscription", JSONObject())
+
+        if (declarations.length() > 0) {
+            setup.put(
+                "tools",
+                JSONArray().put(JSONObject().put("functionDeclarations", declarations))
+            )
+        }
+        return JSONObject().put("setup", setup)
+    }
+
+    private fun handleIncomingJson(raw: String) {
+        val root = runCatching { JSONObject(raw) }.getOrNull() ?: return
+
+        // Silently ignore sessionResumptionUpdate and goAway frames
+        if (root.has("sessionResumptionUpdate") || root.has("goAway")) return
+
+        if (root.has("setupComplete")) {
+            listener.onSetupComplete()
+        }
+
+        val toolCall = root.optJSONObject("toolCall")
+        if (toolCall != null) {
+            val calls = toolCall.optJSONArray("functionCalls")
+            if (calls != null) {
+                for (i in 0 until calls.length()) {
+                    val call = calls.optJSONObject(i) ?: continue
+                    val id = call.optString("id")
+                    val name = call.optString("name")
+                    val args = call.optJSONObject("args") ?: JSONObject()
+                    if (name.isNotBlank() && deduplicator.shouldProcess(id)) {
+                        listener.onToolCall(id, name, args)
+                    }
+                }
+            }
+        }
+
+        val serverContent = root.optJSONObject("serverContent") ?: return
+
+        if (serverContent.optBoolean("interrupted", false)) {
+            listener.onInterrupted()
+        }
+
+        val inputTranscript = serverContent.optJSONObject("inputTranscription")
+            ?.optString("text")
+            .orEmpty()
+        if (inputTranscript.isNotBlank()) {
+            listener.onInputTranscript(inputTranscript)
+        }
+
+        val outputTranscript = serverContent.optJSONObject("outputTranscription")
+            ?.optString("text")
+            .orEmpty()
+        if (outputTranscript.isNotBlank()) {
+            listener.onOutputTranscript(outputTranscript)
+        }
+
+        val parts = serverContent.optJSONObject("modelTurn")?.optJSONArray("parts")
+        if (parts != null) {
+            for (i in 0 until parts.length()) {
+                val part = parts.optJSONObject(i) ?: continue
+                val inlineData = part.optJSONObject("inlineData") ?: continue
+                val mime = inlineData.optString("mimeType")
+                val data = inlineData.optString("data")
+                if (mime.startsWith("audio/pcm", ignoreCase = true) && data.isNotBlank()) {
+                    val decoded = runCatching { Base64.decode(data, Base64.DEFAULT) }.getOrNull()
+                    if (decoded != null && decoded.isNotEmpty()) {
+                        listener.onAudioChunk(decoded)
+                    }
+                }
+            }
+        }
+
+        if (serverContent.optBoolean("turnComplete", false)) {
+            listener.onTurnComplete()
+        }
+    }
+}

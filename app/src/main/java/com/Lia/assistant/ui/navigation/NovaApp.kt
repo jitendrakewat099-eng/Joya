@@ -1,0 +1,239 @@
+package com.Lia.assistant.ui.navigation
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.Lia.assistant.data.NovaAppState
+import com.Lia.assistant.forge.ForgeController
+import com.Lia.assistant.ui.screens.actions.QuickActionsScreen
+import com.Lia.assistant.ui.screens.chat.ChatScreen
+import com.Lia.assistant.ui.screens.forge.ForgeScreen
+import com.Lia.assistant.ui.screens.history.HistoryScreen
+import com.Lia.assistant.ui.screens.home.HomeScreen
+import com.Lia.assistant.ui.screens.onboarding.OnboardingScreen
+import com.Lia.assistant.ui.screens.settings.AboutScreen
+import com.Lia.assistant.ui.screens.settings.DebugScreen
+import com.Lia.assistant.ui.screens.settings.OrbStyleScreen
+import com.Lia.assistant.ui.screens.settings.PermissionsScreen
+import com.Lia.assistant.ui.screens.settings.PersonalityScreen
+import com.Lia.assistant.ui.screens.settings.PrivacyScreen
+import com.Lia.assistant.ui.screens.settings.ProfileScreen
+import com.Lia.assistant.ui.screens.settings.SettingsScreen
+import com.Lia.assistant.ui.screens.voice.VoiceScreen
+import com.Lia.assistant.ui.theme.LocalBottomBarInset
+import com.Lia.assistant.voice.VoiceSessionManager
+
+object LiaRoutes {
+    const val ONBOARDING = "onboarding"
+    const val HOME = "home"
+    const val CHAT = "chat"
+    const val CHAT_WITH_ID = "chat?id={id}"
+    const val HISTORY = "history"
+    const val SETTINGS = "settings"
+    const val VOICE = "voice"
+    const val QUICK_ACTIONS = "quick_actions"
+    const val PROFILE = "profile"
+    const val PERSONALITY = "personality"
+    const val ORB_STYLE = "orb_style"
+    const val PRIVACY = "privacy"
+    const val PERMISSIONS = "permissions"
+    const val ABOUT = "about"
+    const val DEBUG = "debug"
+    const val FORGE = "forge"
+}
+
+@Composable
+fun NovaApp(appState: NovaAppState) {
+    val navController = rememberNavController()
+    val backStack by navController.currentBackStackEntryAsState()
+    val currentRoute = backStack?.destination?.route?.substringBefore("?")
+
+    val orbState by VoiceSessionManager.state.collectAsStateWithLifecycle()
+    val amplitude by VoiceSessionManager.amplitude.collectAsStateWithLifecycle()
+    val pendingOpenForge by ForgeController.pendingOpen.collectAsStateWithLifecycle()
+
+    val showBottomBar = currentRoute in setOf(
+        LiaRoutes.HOME,
+        LiaRoutes.CHAT,
+        LiaRoutes.HISTORY,
+        LiaRoutes.SETTINGS
+    )
+
+    // Consume pending Forge open requests from Voice tool calls or notifications
+    LaunchedEffect(pendingOpenForge) {
+        if (pendingOpenForge) {
+            ForgeController.consumePendingOpen()
+            navController.navigate(LiaRoutes.FORGE) {
+                launchSingleTop = true
+            }
+        }
+    }
+
+    val startDest = if (appState.hasOnboarded) LiaRoutes.HOME else LiaRoutes.ONBOARDING
+
+    CompositionLocalProvider(LocalBottomBarInset provides if (showBottomBar) 88.dp else 0.dp) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            NavHost(
+                navController = navController,
+                startDestination = startDest,
+                modifier = Modifier.fillMaxSize()
+            ) {
+                composable(LiaRoutes.ONBOARDING) {
+                    OnboardingScreen(
+                        assistantName = appState.assistantName,
+                        onFinish = {
+                            appState.applyHasOnboarded(true)
+                            navController.navigate(LiaRoutes.HOME) {
+                                popUpTo(LiaRoutes.ONBOARDING) { inclusive = true }
+                            }
+                        }
+                    )
+                }
+
+                composable(LiaRoutes.HOME) {
+                    HomeScreen(
+                        appState = appState,
+                        onOpenVoice = { navController.navigate(LiaRoutes.VOICE) { launchSingleTop = true } },
+                        onOpenChat = { navController.navigate(LiaRoutes.CHAT) { launchSingleTop = true } },
+                        onOpenProfile = { navController.navigate(LiaRoutes.PROFILE) },
+                        onOpenQuickActions = { navController.navigate(LiaRoutes.QUICK_ACTIONS) },
+                        onOpenForge = { navController.navigate(LiaRoutes.FORGE) { launchSingleTop = true } }
+                    )
+                }
+
+                composable(
+                    route = LiaRoutes.CHAT_WITH_ID,
+                    arguments = listOf(navArgument("id") {
+                        type = NavType.StringType
+                        nullable = true
+                        defaultValue = null
+                    })
+                ) { entry ->
+                    ChatScreen(
+                        appState = appState,
+                        onBack = { navController.popBackStack() },
+                        onOpenForge = { navController.navigate(LiaRoutes.FORGE) { launchSingleTop = true } },
+                        initialConversationId = entry.arguments?.getString("id")
+                    )
+                }
+
+                composable(LiaRoutes.HISTORY) {
+                    HistoryScreen(
+                        appState = appState,
+                        onOpenChat = { id ->
+                            if (id == null) navController.navigate(LiaRoutes.CHAT)
+                            else navController.navigate("chat?id=$id")
+                        }
+                    )
+                }
+
+                composable(LiaRoutes.QUICK_ACTIONS) {
+                    QuickActionsScreen(
+                        onBack = { navController.popBackStack() },
+                        onOpenVoice = { navController.navigate(LiaRoutes.VOICE) },
+                        onOpenChat = { navController.navigate(LiaRoutes.CHAT) },
+                        onOpenForge = { navController.navigate(LiaRoutes.FORGE) },
+                        onOpenPermissions = { navController.navigate(LiaRoutes.PERMISSIONS) }
+                    )
+                }
+
+                composable(LiaRoutes.VOICE) {
+                    VoiceScreen(
+                        appState = appState,
+                        onClose = { navController.popBackStack() },
+                        onOpenSettings = { navController.navigate(LiaRoutes.SETTINGS) }
+                    )
+                }
+
+                composable(LiaRoutes.SETTINGS) {
+                    SettingsScreen(
+                        appState = appState,
+                        onOpenProfile = { navController.navigate(LiaRoutes.PROFILE) },
+                        onOpenPersonality = { navController.navigate(LiaRoutes.PERSONALITY) },
+                        onOpenOrbStyle = { navController.navigate(LiaRoutes.ORB_STYLE) },
+                        onOpenPermissions = { navController.navigate(LiaRoutes.PERMISSIONS) },
+                        onOpenPrivacy = { navController.navigate(LiaRoutes.PRIVACY) },
+                        onOpenAbout = { navController.navigate(LiaRoutes.ABOUT) },
+                        onOpenDebug = { navController.navigate(LiaRoutes.DEBUG) },
+                        onOpenForge = { navController.navigate(LiaRoutes.FORGE) },
+                        onOpenAccessibilityDisclosure = {
+                            navController.navigate(FlavorRoutes.ACCESSIBILITY_DISCLOSURE)
+                        }
+                    )
+                }
+
+                composable(LiaRoutes.PERSONALITY) {
+                    PersonalityScreen(appState = appState, onBack = { navController.popBackStack() })
+                }
+
+                composable(LiaRoutes.ORB_STYLE) {
+                    OrbStyleScreen(appState = appState, onBack = { navController.popBackStack() })
+                }
+
+                composable(LiaRoutes.PERMISSIONS) {
+                    PermissionsScreen(onBack = { navController.popBackStack() })
+                }
+
+                composable(LiaRoutes.PROFILE) {
+                    ProfileScreen(appState = appState, onBack = { navController.popBackStack() })
+                }
+
+                composable(LiaRoutes.PRIVACY) {
+                    PrivacyScreen(assistantName = appState.assistantName, onBack = { navController.popBackStack() })
+                }
+
+                composable(LiaRoutes.ABOUT) {
+                    AboutScreen(appState = appState, onBack = { navController.popBackStack() })
+                }
+
+                composable(LiaRoutes.DEBUG) {
+                    DebugScreen(onBack = { navController.popBackStack() })
+                }
+
+                composable(LiaRoutes.FORGE) {
+                    ForgeScreen(
+                        onBack = { navController.popBackStack() },
+                        onOpenSettings = { navController.navigate(LiaRoutes.SETTINGS) }
+                    )
+                }
+
+                // Flavor-only route (registers disclosure screen in direct; no-op in play)
+                registerAccessibilityDisclosureRoute(onBack = { navController.popBackStack() })
+            }
+
+            if (showBottomBar) {
+                LiaBottomNavigation(
+                    currentRoute = currentRoute,
+                    orbState = orbState,
+                    orbStyle = appState.orbStyle,
+                    amplitude = amplitude,
+                    assistantName = appState.assistantName,
+                    onNavigate = { route ->
+                        navController.navigate(route) {
+                            popUpTo(LiaRoutes.HOME) { saveState = true }
+                            launchSingleTop = true
+                            restoreState = true
+                        }
+                    },
+                    onOpenVoice = {
+                        navController.navigate(LiaRoutes.VOICE) { launchSingleTop = true }
+                    },
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                )
+            }
+        }
+    }
+}

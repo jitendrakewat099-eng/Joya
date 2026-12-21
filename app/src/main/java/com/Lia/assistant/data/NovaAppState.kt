@@ -1,0 +1,196 @@
+package com.Lia.assistant.data
+
+import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+
+class NovaAppState(context: Context) {
+    private val appContext = context.applicationContext
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    var themeMode by mutableStateOf(
+        ThemeMode.fromStored(
+            NovaPreferences.getString(appContext, NovaPreferences.Keys.THEME_MODE, ThemeMode.DARK.name)
+        )
+    )
+        private set
+
+    var reducedMotion by mutableStateOf(
+        NovaPreferences.getBoolean(appContext, NovaPreferences.Keys.REDUCED_MOTION, false)
+    )
+        private set
+
+    var orbStyle by mutableStateOf(
+        NovaOrbStyle.fromStored(
+            NovaPreferences.getString(appContext, NovaPreferences.Keys.ORB_STYLE, NovaOrbStyle.NOVA.name)
+        )
+    )
+        private set
+
+    var personality by mutableStateOf(
+        Personality.fromStored(
+            NovaPreferences.getString(appContext, NovaPreferences.Keys.PERSONALITY, Personality.NORMAL.name)
+        )
+    )
+        private set
+
+    var assistantName by mutableStateOf(
+        NovaPreferences.getString(appContext, NovaPreferences.Keys.ASSISTANT_NAME, AssistantBrand.NAME)
+            .ifBlank { AssistantBrand.NAME }
+    )
+        private set
+
+    var userName by mutableStateOf(
+        NovaPreferences.getString(appContext, NovaPreferences.Keys.USER_NAME, "")
+    )
+        private set
+
+    var language by mutableStateOf(
+        LanguagePreference.fromStored(
+            NovaPreferences.getString(appContext, NovaPreferences.Keys.LANGUAGE, LanguagePreference.AUTO.name)
+        )
+    )
+        private set
+
+    var voiceName by mutableStateOf(
+        VoiceOption.toGeminiVoice(
+            NovaPreferences.getString(appContext, NovaPreferences.Keys.VOICE_NAME, "Aoede")
+        )
+    )
+        private set
+
+    var speechSpeed by mutableFloatStateOf(
+        NovaPreferences.getFloat(appContext, NovaPreferences.Keys.SPEECH_SPEED, 1.0f).coerceIn(0.6f, 1.6f)
+    )
+        private set
+
+    var voiceVolume by mutableFloatStateOf(
+        NovaPreferences.getFloat(appContext, NovaPreferences.Keys.VOICE_VOLUME, 1.0f).coerceIn(0.1f, 1.0f)
+    )
+        private set
+
+    var voiceInputEnabled by mutableStateOf(
+        NovaPreferences.getBoolean(appContext, NovaPreferences.Keys.VOICE_INPUT_ENABLED, true)
+    )
+        private set
+
+    var wakeWordEnabled by mutableStateOf(
+        NovaPreferences.getBoolean(appContext, NovaPreferences.Keys.WAKE_WORD_ENABLED, false)
+    )
+        private set
+
+    var hasOnboarded by mutableStateOf(
+        NovaPreferences.getBoolean(appContext, NovaPreferences.Keys.HAS_ONBOARDED, false)
+    )
+        private set
+
+    var conversations by mutableStateOf<List<ConversationRecord>>(emptyList())
+        private set
+
+    init {
+        ioScope.launch {
+            val loaded = ConversationHistoryStore.load(appContext)
+            conversations = loaded
+        }
+    }
+
+    fun applyThemeMode(mode: ThemeMode) {
+        themeMode = mode
+        NovaPreferences.putString(appContext, NovaPreferences.Keys.THEME_MODE, mode.name)
+    }
+
+    fun applyReducedMotion(enabled: Boolean) {
+        reducedMotion = enabled
+        NovaPreferences.putBoolean(appContext, NovaPreferences.Keys.REDUCED_MOTION, enabled)
+    }
+
+    fun applyOrbStyle(style: NovaOrbStyle) {
+        orbStyle = style
+        NovaPreferences.putString(appContext, NovaPreferences.Keys.ORB_STYLE, style.name)
+    }
+
+    fun applyPersonality(value: Personality) {
+        personality = value
+        NovaPreferences.putString(appContext, NovaPreferences.Keys.PERSONALITY, value.name)
+        ioScope.launch { PersonalityRepository.setPersonality(appContext, value) }
+    }
+
+    fun applyAssistantName(value: String) {
+        val clean = value.trim().ifBlank { AssistantBrand.NAME }.take(24)
+        assistantName = clean
+        NovaPreferences.putString(appContext, NovaPreferences.Keys.ASSISTANT_NAME, clean)
+        ioScope.launch { PersonalityRepository.setAssistantName(appContext, clean) }
+    }
+
+    fun applyUserName(value: String) {
+        val clean = value.trim().take(32)
+        userName = clean
+        NovaPreferences.putString(appContext, NovaPreferences.Keys.USER_NAME, clean)
+    }
+
+    fun applyLanguage(value: LanguagePreference) {
+        language = value
+        NovaPreferences.putString(appContext, NovaPreferences.Keys.LANGUAGE, value.name)
+        ioScope.launch { PersonalityRepository.setLanguage(appContext, value) }
+    }
+
+    fun applyVoiceName(value: String) {
+        val resolved = VoiceOption.toGeminiVoice(value)
+        voiceName = resolved
+        NovaPreferences.putString(appContext, NovaPreferences.Keys.VOICE_NAME, resolved)
+        ioScope.launch { PersonalityRepository.setVoiceName(appContext, resolved) }
+    }
+
+    fun applySpeechSpeed(value: Float) {
+        val clamped = value.coerceIn(0.6f, 1.6f)
+        speechSpeed = clamped
+        NovaPreferences.putFloat(appContext, NovaPreferences.Keys.SPEECH_SPEED, clamped)
+    }
+
+    fun applyVoiceVolume(value: Float) {
+        val clamped = value.coerceIn(0.1f, 1.0f)
+        voiceVolume = clamped
+        NovaPreferences.putFloat(appContext, NovaPreferences.Keys.VOICE_VOLUME, clamped)
+    }
+
+    fun applyVoiceInputEnabled(enabled: Boolean) {
+        voiceInputEnabled = enabled
+        NovaPreferences.putBoolean(appContext, NovaPreferences.Keys.VOICE_INPUT_ENABLED, enabled)
+    }
+
+    fun applyWakeWordEnabled(enabled: Boolean) {
+        wakeWordEnabled = enabled
+        NovaPreferences.putBoolean(appContext, NovaPreferences.Keys.WAKE_WORD_ENABLED, enabled)
+    }
+
+    fun applyHasOnboarded(value: Boolean) {
+        hasOnboarded = value
+        NovaPreferences.putBoolean(appContext, NovaPreferences.Keys.HAS_ONBOARDED, value)
+    }
+
+    fun applyUpsertConversation(record: ConversationRecord) {
+        val updated = buildList {
+            add(record)
+            conversations.forEach { if (it.id != record.id) add(it) }
+        }
+        conversations = updated
+        ioScope.launch { ConversationHistoryStore.save(appContext, updated) }
+    }
+
+    fun applyDeleteConversation(id: String) {
+        val updated = conversations.filterNot { it.id == id }
+        conversations = updated
+        ioScope.launch { ConversationHistoryStore.save(appContext, updated) }
+    }
+
+    fun applyClearHistory() {
+        conversations = emptyList()
+        ioScope.launch { ConversationHistoryStore.save(appContext, emptyList()) }
+    }
+}

@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Forge Reactor</title>
+<style>
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    overflow: hidden; background: #06050E;
+    touch-action: none;
+    font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+  }
+  canvas { display: block; width: 100%; height: 100%; transition: filter 420ms ease; }
+  canvas.failed { filter: grayscale(0.95) brightness(0.65); }
+</style>
+</head>
+<body>
+<canvas id="reactor"></canvas>
+<script src="./forge.js"></script>
+</body>
+</html>

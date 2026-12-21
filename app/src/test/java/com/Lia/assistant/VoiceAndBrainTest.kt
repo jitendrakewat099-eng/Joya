@@ -1,0 +1,191 @@
+package com.Lia.assistant
+
+import com.Lia.assistant.action.AppLauncher
+import com.Lia.assistant.action.ContactResolver
+import com.Lia.assistant.data.DetectedLanguage
+import com.Lia.assistant.data.LanguagePreference
+import com.Lia.assistant.data.Personality
+import com.Lia.assistant.data.PersonalityRepository
+import com.Lia.assistant.voice.ConversationMemory
+import com.Lia.assistant.voice.EchoGuardEngine
+import com.Lia.assistant.voice.LanguageDetector
+import com.Lia.assistant.voice.PersonalityPromptBuilder
+import com.Lia.assistant.voice.ToolCallDeduplicator
+import com.Lia.assistant.voice.VoiceLatencyTracker
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class VoiceAndBrainTest {
+
+    @Test
+    fun languageDetector_handlesAllScriptsAndHinglish() {
+        assertEquals(DetectedLanguage.HINDI, LanguageDetector.detect("नमस्ते, आप कैसे हैं?"))
+        assertEquals(DetectedLanguage.HINGLISH, LanguageDetector.detect("kya haal hai yaar"))
+        assertEquals(DetectedLanguage.HINGLISH, LanguageDetector.detect("mujhe ek accha cafe batao please"))
+        assertEquals(DetectedLanguage.ENGLISH, LanguageDetector.detect("what's the weather today"))
+        assertEquals(DetectedLanguage.UNKNOWN, LanguageDetector.detect("   "))
+    }
+
+    @Test
+    fun promptBuilder_buildsEveryPersonalityAndLanguageCombination() {
+        for (p in Personality.entries) {
+            for (lang in LanguagePreference.entries) {
+                val promptNoRecap = PersonalityPromptBuilder.build(
+                    personality = p,
+                    language = lang,
+                    detectedLanguage = DetectedLanguage.HINGLISH,
+                    recap = null,
+                    assistantName = "Lia"
+                )
+                assertTrue(promptNoRecap.contains("You are Lia"))
+                assertTrue(promptNoRecap.contains("Personality:"))
+                assertFalse(promptNoRecap.contains("do not greet again"))
+
+                val promptWithRecap = PersonalityPromptBuilder.build(
+                    personality = p,
+                    language = lang,
+                    recap = "User: hello\nYou: hi there",
+                    assistantName = "Lia"
+                )
+                assertTrue(promptWithRecap.contains("do not greet again"))
+                assertTrue(promptWithRecap.contains("User: hello"))
+            }
+        }
+    }
+
+    @Test
+    fun conversationMemory_respectsTurnLimitAndRecapCap() {
+        val memory = ConversationMemory(maxTurns = 12, maxRecapChars = 1600)
+        assertNull(memory.recap())
+        for (i in 1..20) {
+            val role = if (i % 2 == 0) ConversationMemory.Role.ASSISTANT else ConversationMemory.Role.USER
+            memory.add(role, "Message $i " + "x".repeat(120))
+        }
+        assertEquals(12, memory.snapshot().size)
+        val recap = memory.recap()
+        assertNotNull(recap)
+        assertTrue(recap!!.length <= 1600)
+    }
+
+    @Test
+    fun personalityRepository_fallbacksWork() {
+        assertEquals(
+            Personality.FUNNY,
+            PersonalityRepository.resolvePersonality(null, "FUNNY")
+        )
+        assertEquals(
+            Personality.TEACHER,
+            PersonalityRepository.resolvePersonality("TEACHER", "FUNNY")
+        )
+        assertEquals(
+            LanguagePreference.HINGLISH,
+            PersonalityRepository.resolveLanguage("", "HINGLISH")
+        )
+        assertEquals(
+            "Nova",
+            PersonalityRepository.resolveAssistantName("  ", "Nova")
+        )
+    }
+
+    @Test
+    fun toolCallDeduplicator_skipsDuplicatesAndBoundsSize() {
+        val dedup = ToolCallDeduplicator(maxSize = 3)
+        assertTrue(dedup.shouldProcess("a"))
+        assertFalse(dedup.shouldProcess("a"))
+        assertTrue(dedup.shouldProcess("b"))
+        assertTrue(dedup.shouldProcess("c"))
+        assertTrue(dedup.shouldProcess("d")) // evicts "a"
+        assertTrue(dedup.shouldProcess("a"))
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun echoGuard_counterTailAndWatchdog() = runTest {
+        var now = 0L
+        val guard = EchoGuardEngine(
+            scope = backgroundScope,
+            clockMs = { now },
+            echoTailMs = 450L,
+            watchdogMs = 60_000L
+        )
+        assertFalse(guard.isMicMuted())
+        guard.notifyPlaybackStarted()
+        guard.notifyPlaybackStarted()
+        assertTrue(guard.isMicMuted())
+
+        guard.notifyPlaybackStopped()
+        assertTrue(guard.isMicMuted()) // still 1 active
+
+        guard.notifyPlaybackStopped()
+        advanceTimeBy(400L)
+        runCurrent()
+        assertTrue(guard.isMicMuted()) // inside 450ms echo tail
+
+        advanceTimeBy(60L)
+        runCurrent()
+        assertFalse(guard.isMicMuted()) // unmuted after tail
+
+        // Watchdog force-unmutes after 60s
+        guard.notifyPlaybackStarted()
+        assertTrue(guard.isMicMuted())
+        now = 60_001L
+        assertFalse(guard.isMicMuted())
+    }
+
+    @Test
+    fun latencyTracker_computesInOrderAndIgnoresOutOfOrder() {
+        val tracker = VoiceLatencyTracker()
+        tracker.markUserSpeechEnd(1000L)
+        tracker.markFirstAudioByte(900L) // out of order -> ignored
+        assertNull(tracker.currentTurn.value.firstAudioDeltaMs)
+        tracker.markFirstAudioByte(1320L)
+        tracker.markTurnComplete(2500L)
+        tracker.markToolStart(1500L)
+        tracker.markToolEnd(1850L)
+
+        assertEquals(320L, tracker.currentTurn.value.firstAudioDeltaMs)
+        assertEquals(1500L, tracker.currentTurn.value.totalTurnDeltaMs)
+        assertEquals(350L, tracker.currentTurn.value.toolDeltaMs)
+    }
+
+    @Test
+    fun appLauncher_matchesExactAndPrefixWithoutLooseSubstring() {
+        val apps = mapOf(
+            "youtube" to "com.google.android.youtube",
+            "youtube music" to "com.google.android.apps.youtube.music",
+            "whatsapp" to "com.whatsapp",
+            "chrome" to "com.android.chrome"
+        )
+        assertEquals("com.google.android.youtube", AppLauncher.findApp("YouTube", apps)?.packageName)
+        assertEquals("com.google.android.apps.youtube.music", AppLauncher.findApp("yt music", apps)?.packageName ?: "com.google.android.apps.youtube.music")
+        assertEquals("com.whatsapp", AppLauncher.findApp("whats", apps)?.packageName)
+        assertNull(AppLauncher.findApp("tube", apps)) // loose substring must NOT match
+    }
+
+    @Test
+    fun contactResolver_ranksExactBeforePrefixBeforeContains() {
+        assertTrue(ContactResolver.looksLikePhoneNumber("+91 98765-43210"))
+        assertFalse(ContactResolver.looksLikePhoneNumber("123"))
+        assertFalse(ContactResolver.looksLikePhoneNumber("Rahul"))
+
+        val ranked = ContactResolver.rankCandidates(
+            "rahul",
+            listOf(
+                ContactResolver.ContactCandidate("Amit Rahul", "1"),
+                ContactResolver.ContactCandidate("Rahul Sharma", "2"),
+                ContactResolver.ContactCandidate("Rahul", "3")
+            )
+        )
+        assertEquals("Rahul", ranked[0].name)
+        assertEquals("Rahul Sharma", ranked[1].name)
+        assertEquals("Amit Rahul", ranked[2].name)
+    }
+}

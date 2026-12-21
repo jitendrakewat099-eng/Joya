@@ -1,0 +1,418 @@
+package com.Lia.assistant.voice
+
+import android.content.Context
+import com.Lia.assistant.action.ActionExecutor
+import com.Lia.assistant.action.InstalledAppLabelCache
+import com.Lia.assistant.data.ApiKeyStore
+import com.Lia.assistant.data.DetectedLanguage
+import com.Lia.assistant.data.LanguagePreference
+import com.Lia.assistant.data.NovaOrbState
+import com.Lia.assistant.data.NovaPreferences
+import com.Lia.assistant.data.Personality
+import com.Lia.assistant.data.PersonalityRepository
+import com.Lia.assistant.data.VoiceOption
+import com.Lia.assistant.forge.ForgeController
+import com.Lia.assistant.license.AccessKeyManager
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import org.json.JSONObject
+import java.util.concurrent.atomic.AtomicLong
+
+object VoiceSessionManager {
+    private const val RECONNECT_DELAY_MS = 1_200L
+    private const val MAX_RECONNECT_ATTEMPTS = 5
+    private const val PLAYBACK_SILENCE_WATCHDOG_MS = 300L
+    private const val VAD_THRESHOLD = 0.045f
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val connectMutex = Mutex()
+    private val reconnectMutex = Mutex()
+    private val sessionEpoch = AtomicLong(0L)
+
+    val latencyTracker = VoiceLatencyTracker()
+    private val memory = ConversationMemory()
+
+    private val _state = MutableStateFlow(NovaOrbState.IDLE)
+    val state: StateFlow<NovaOrbState> = _state.asStateFlow()
+
+    private val _amplitude = MutableStateFlow(0f)
+    val amplitude: StateFlow<Float> = _amplitude.asStateFlow()
+
+    private val _muted = MutableStateFlow(false)
+    val muted: StateFlow<Boolean> = _muted.asStateFlow()
+
+    private val _statusText = MutableStateFlow("Tap to talk")
+    val statusText: StateFlow<String> = _statusText.asStateFlow()
+
+    private val _isActive = MutableStateFlow(false)
+    val isActive: StateFlow<Boolean> = _isActive.asStateFlow()
+
+    private val _lastError = MutableStateFlow<String?>(null)
+    val lastError: StateFlow<String?> = _lastError.asStateFlow()
+
+    private val _currentPersonality = MutableStateFlow(Personality.NORMAL)
+    val currentPersonality: StateFlow<Personality> = _currentPersonality.asStateFlow()
+
+    private val _currentLanguage = MutableStateFlow(LanguagePreference.AUTO)
+    val currentLanguage: StateFlow<LanguagePreference> = _currentLanguage.asStateFlow()
+
+    private val _detectedLanguage = MutableStateFlow(DetectedLanguage.UNKNOWN)
+    val detectedLanguage: StateFlow<DetectedLanguage> = _detectedLanguage.asStateFlow()
+
+    private val _vadActive = MutableStateFlow(false)
+    val vadActive: StateFlow<Boolean> = _vadActive.asStateFlow()
+
+    private val _lastUserTranscript = MutableStateFlow("")
+    val lastUserTranscript: StateFlow<String> = _lastUserTranscript.asStateFlow()
+
+    private val _lastAssistantTranscript = MutableStateFlow("")
+    val lastAssistantTranscript: StateFlow<String> = _lastAssistantTranscript.asStateFlow()
+
+    private var appContext: Context? = null
+    private var liveClient: GeminiLiveClient? = null
+    private var audioIO: LiveAudioIO? = null
+    private var reconnectJob: Job? = null
+    private var playbackWatchdogJob: Job? = null
+
+    @Volatile
+    private var micStartedForEpoch = -1L
+
+    @Volatile
+    private var isPlayingTurn = false
+
+    @Volatile
+    private var reconnectAttempts = 0
+
+    fun start(context: Context) {
+        val ctx = context.applicationContext
+        if (_isActive.value) return
+
+        // Enforce flavor access gate (no-op returning allowed in play flavor)
+        val licenseCheck = AccessKeyManager.canUseAssistant(ctx)
+        if (!licenseCheck.allowed) {
+            _state.value = NovaOrbState.ERROR
+            _lastError.value = licenseCheck.message
+            _statusText.value = licenseCheck.message
+            return
+        }
+
+        if (!ApiKeyStore.hasKey(ctx)) {
+            _state.value = NovaOrbState.ERROR
+            _lastError.value = "Add your Gemini API key in Settings first."
+            _statusText.value = "Gemini API key needed"
+            return
+        }
+
+        appContext = ctx
+        _isActive.value = true
+        _lastError.value = null
+        _muted.value = false
+        _amplitude.value = 0f
+        _vadActive.value = false
+        _detectedLanguage.value = DetectedLanguage.UNKNOWN
+        _lastUserTranscript.value = ""
+        _lastAssistantTranscript.value = ""
+        _state.value = NovaOrbState.CONNECTING
+        _statusText.value = "Connecting..."
+
+        memory.clear()
+        latencyTracker.reset()
+        EchoGuard.reset()
+        reconnectAttempts = 0
+        isPlayingTurn = false
+        micStartedForEpoch = -1L
+
+        InstalledAppLabelCache.prewarm(ctx)
+
+        val volume = NovaPreferences.getFloat(ctx, NovaPreferences.Keys.VOICE_VOLUME, 1.0f)
+        audioIO = LiveAudioIO(
+            onMicChunk = { chunk ->
+                val client = liveClient
+                if (_isActive.value && !_muted.value && !EchoGuard.isMicMuted() && client != null) {
+                    client.sendAudio(chunk)
+                }
+            },
+            onMicAmplitude = { rms ->
+                val speakingNow = rms >= VAD_THRESHOLD && !_muted.value && !EchoGuard.isMicMuted()
+                _vadActive.value = speakingNow
+                if (!isPlayingTurn) {
+                    _amplitude.value = if (_muted.value) 0f else rms
+                }
+                if (speakingNow) {
+                    latencyTracker.markUserSpeechEnd()
+                }
+            }
+        ).apply { setVolume(volume) }
+
+        scope.launch {
+            connectSession(ctx, isResuming = false)
+        }
+    }
+
+    private suspend fun connectSession(ctx: Context, isResuming: Boolean) {
+        connectMutex.withLock {
+            if (!_isActive.value) return
+            val epoch = sessionEpoch.incrementAndGet()
+            playbackWatchdogJob?.cancel()
+            playbackWatchdogJob = null
+            if (isPlayingTurn) {
+                isPlayingTurn = false
+                EchoGuard.notifyPlaybackStopped()
+            }
+
+            liveClient?.disconnect()
+            liveClient = null
+
+            _state.value = NovaOrbState.CONNECTING
+            _statusText.value = if (isResuming) "Reconnecting..." else "Connecting..."
+
+            val personality = PersonalityRepository.getPersonality(ctx)
+            val language = PersonalityRepository.getLanguage(ctx)
+            val assistantName = PersonalityRepository.getAssistantName(ctx)
+            val voiceName = VoiceOption.toGeminiVoice(PersonalityRepository.getVoiceName(ctx))
+
+            _currentPersonality.value = personality
+            _currentLanguage.value = language
+
+            val recap = if (isResuming) memory.recap() else null
+            val prompt = PersonalityPromptBuilder.build(
+                personality = personality,
+                language = language,
+                detectedLanguage = _detectedLanguage.value,
+                recap = recap,
+                assistantName = assistantName
+            )
+
+            val apiKey = ApiKeyStore.getKey(ctx)
+            val client = GeminiLiveClient(
+                apiKey = apiKey,
+                listener = createListener(ctx, epoch, assistantName)
+            )
+            liveClient = client
+            client.connect(systemInstruction = prompt, voiceName = voiceName)
+        }
+    }
+
+    private fun createListener(
+        ctx: Context,
+        epoch: Long,
+        assistantName: String
+    ): GeminiLiveClient.Listener = object : GeminiLiveClient.Listener {
+        private fun isCurrent(): Boolean = _isActive.value && sessionEpoch.get() == epoch
+
+        override fun onSetupComplete() {
+            if (!isCurrent()) return
+            reconnectAttempts = 0
+            _lastError.value = null
+            _state.value = NovaOrbState.LISTENING
+            _statusText.value = "$assistantName is listening..."
+            if (micStartedForEpoch != epoch) {
+                micStartedForEpoch = epoch
+                val ok = audioIO?.startMic() ?: false
+                if (!ok) {
+                    _lastError.value = "Microphone unavailable"
+                    _state.value = NovaOrbState.ERROR
+                    _statusText.value = "Microphone unavailable"
+                }
+            }
+        }
+
+        override fun onAudioChunk(bytes: ByteArray) {
+            if (!isCurrent()) return
+            if (!isPlayingTurn) {
+                isPlayingTurn = true
+                EchoGuard.notifyPlaybackStarted()
+                latencyTracker.markFirstAudioByte()
+            }
+            val rms = audioIO?.playChunk(bytes) ?: 0f
+            _state.value = NovaOrbState.SPEAKING
+            _statusText.value = "$assistantName is speaking..."
+            _amplitude.value = rms.coerceIn(0.08f, 1f)
+            armPlaybackSilenceWatchdog(epoch, assistantName)
+        }
+
+        override fun onInputTranscript(text: String) {
+            if (!isCurrent()) return
+            val clean = text.trim()
+            if (clean.isEmpty()) return
+            _lastUserTranscript.value = clean
+            memory.add(ConversationMemory.Role.USER, clean)
+            val detected = LanguageDetector.detect(clean)
+            if (detected != DetectedLanguage.UNKNOWN) {
+                _detectedLanguage.value = detected
+            }
+        }
+
+        override fun onOutputTranscript(text: String) {
+            if (!isCurrent()) return
+            val clean = text.trim()
+            if (clean.isEmpty()) return
+            _lastAssistantTranscript.value = clean
+            memory.add(ConversationMemory.Role.ASSISTANT, clean)
+        }
+
+        override fun onToolCall(id: String, name: String, args: JSONObject) {
+            if (!isCurrent()) return
+            _state.value = NovaOrbState.THINKING
+            _statusText.value = "Working on it..."
+            latencyTracker.markToolStart()
+
+            if (name == "build_website") {
+                val prompt = args.optString("prompt").trim()
+                val startResult = ForgeController.start(ctx, prompt, isEdit = false)
+                ForgeController.requestOpen()
+                val resultJson = JSONObject().put("result", "forge_started")
+                    .put("status", startResult.spokenSummary())
+                liveClient?.sendToolResponse(id, name, resultJson)
+                latencyTracker.markToolEnd()
+                return
+            }
+
+            scope.launch {
+                val licenseCheck = AccessKeyManager.canUseAssistant(ctx)
+                val resultJson = if (!licenseCheck.allowed) {
+                    JSONObject().put("error", licenseCheck.message)
+                } else {
+                    ActionExecutor.execute(ctx, name, args)
+                }
+                if (isCurrent()) {
+                    liveClient?.sendToolResponse(id, name, resultJson)
+                    latencyTracker.markToolEnd()
+                    if (!isPlayingTurn) {
+                        _state.value = NovaOrbState.LISTENING
+                        _statusText.value = "$assistantName is listening..."
+                    }
+                }
+            }
+        }
+
+        override fun onTurnComplete() {
+            if (!isCurrent()) return
+            finishPlaybackTurn(assistantName)
+            latencyTracker.markTurnComplete()
+        }
+
+        override fun onInterrupted() {
+            if (!isCurrent()) return
+            audioIO?.flushPlayback()
+            finishPlaybackTurn(assistantName)
+        }
+
+        override fun onError(message: String) {
+            if (!isCurrent()) return
+            _lastError.value = message
+            scheduleReconnect(ctx)
+        }
+
+        override fun onClosed() {
+            if (!isCurrent()) return
+            scheduleReconnect(ctx)
+        }
+    }
+
+    private fun armPlaybackSilenceWatchdog(epoch: Long, assistantName: String) {
+        playbackWatchdogJob?.cancel()
+        playbackWatchdogJob = scope.launch {
+            delay(PLAYBACK_SILENCE_WATCHDOG_MS)
+            if (_isActive.value && sessionEpoch.get() == epoch && isPlayingTurn) {
+                finishPlaybackTurn(assistantName)
+            }
+        }
+    }
+
+    private fun finishPlaybackTurn(assistantName: String) {
+        playbackWatchdogJob?.cancel()
+        playbackWatchdogJob = null
+        if (isPlayingTurn) {
+            isPlayingTurn = false
+            EchoGuard.notifyPlaybackStopped()
+        }
+        _amplitude.value = 0f
+        if (_isActive.value) {
+            _state.value = NovaOrbState.LISTENING
+            _statusText.value = "$assistantName is listening..."
+        }
+    }
+
+    private fun scheduleReconnect(ctx: Context) {
+        scope.launch {
+            reconnectMutex.withLock {
+                if (!_isActive.value) return@withLock
+                if (reconnectJob?.isActive == true) return@withLock
+                reconnectAttempts++
+                if (reconnectAttempts > MAX_RECONNECT_ATTEMPTS) {
+                    _state.value = NovaOrbState.ERROR
+                    val msg = "Connection lost - tap Stop and reopen Voice Mode"
+                    _lastError.value = msg
+                    _statusText.value = msg
+                    return@withLock
+                }
+                latencyTracker.incrementReconnect()
+                _state.value = NovaOrbState.CONNECTING
+                _statusText.value = "Reconnecting ($reconnectAttempts/$MAX_RECONNECT_ATTEMPTS)..."
+                reconnectJob = scope.launch {
+                    delay(RECONNECT_DELAY_MS)
+                    if (_isActive.value) {
+                        connectSession(ctx, isResuming = true)
+                    }
+                }
+            }
+        }
+    }
+
+    fun refreshInstructions(context: Context) {
+        val ctx = appContext ?: context.applicationContext
+        if (!_isActive.value) return
+        scope.launch {
+            connectSession(ctx, isResuming = true)
+        }
+    }
+
+    fun toggleMute() {
+        _muted.value = !_muted.value
+        if (_muted.value) {
+            _amplitude.value = 0f
+            _vadActive.value = false
+        }
+    }
+
+    fun setVolume(volume: Float) {
+        audioIO?.setVolume(volume)
+    }
+
+    fun stop() {
+        sessionEpoch.incrementAndGet()
+        _isActive.value = false
+        reconnectJob?.cancel()
+        reconnectJob = null
+        playbackWatchdogJob?.cancel()
+        playbackWatchdogJob = null
+        isPlayingTurn = false
+        micStartedForEpoch = -1L
+
+        val client = liveClient
+        liveClient = null
+        client?.disconnect()
+
+        val audio = audioIO
+        audioIO = null
+        audio?.release()
+
+        EchoGuard.reset()
+        memory.clear()
+        _amplitude.value = 0f
+        _vadActive.value = false
+        _muted.value = false
+        _state.value = NovaOrbState.IDLE
+        _statusText.value = "Tap to talk"
+    }
+}
