@@ -17,7 +17,7 @@ class WebsiteForgeTest {
 
     @Test
     fun forgeIntent_matchesCommandsAndIgnoresQuestions() {
-        assertNotNull(ForgeIntent.extract("Lia, ek cafe ki website banao"))
+        assertNotNull(ForgeIntent.extract("Joya, ek cafe ki website banao"))
         assertNotNull(ForgeIntent.extract("Build me a modern landing page for a gym"))
         assertNull(ForgeIntent.extract("What is a website?"))
         assertNull(ForgeIntent.extract("How do websites work?"))

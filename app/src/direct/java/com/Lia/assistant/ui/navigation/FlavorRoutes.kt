@@ -70,7 +70,7 @@ private fun AccessibilityDisclosureScreen(onBack: () -> Unit) {
         NovaTopBar(title = "Accessibility Disclosure", onBack = onBack)
         NovaGlassCard {
             Text(
-                text = "How Lia (Direct) uses Accessibility",
+                text = "How Joya (Direct) uses Accessibility",
                 style = MaterialTheme.typography.titleMedium,
                 color = colors.textPrimary
             )

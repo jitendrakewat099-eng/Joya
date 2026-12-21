@@ -43,9 +43,9 @@ class VoiceAndBrainTest {
                     language = lang,
                     detectedLanguage = DetectedLanguage.HINGLISH,
                     recap = null,
-                    assistantName = "Lia"
+                    assistantName = "Joya"
                 )
-                assertTrue(promptNoRecap.contains("You are Lia"))
+                assertTrue(promptNoRecap.contains("You are Joya"))
                 assertTrue(promptNoRecap.contains("Personality:"))
                 assertFalse(promptNoRecap.contains("do not greet again"))
 
@@ -53,7 +53,7 @@ class VoiceAndBrainTest {
                     personality = p,
                     language = lang,
                     recap = "User: hello\nYou: hi there",
-                    assistantName = "Lia"
+                    assistantName = "Joya"
                 )
                 assertTrue(promptWithRecap.contains("do not greet again"))
                 assertTrue(promptWithRecap.contains("User: hello"))

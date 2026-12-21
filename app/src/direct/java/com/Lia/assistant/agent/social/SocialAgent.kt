@@ -114,7 +114,7 @@ data class SocialTaskRequest(
 
             val media = args.optString("media_uri").trim().takeIf { it.isNotEmpty() }
             if (media != null && !media.startsWith("content://")) {
-                return Result.failure(IllegalArgumentException("Only content:// URIs shared to Lia are allowed"))
+                return Result.failure(IllegalArgumentException("Only content:// URIs shared to Joya are allowed"))
             }
             return Result.success(
                 SocialTaskRequest(

@@ -20,6 +20,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import com.Lia.assistant.BuildConfig
 import com.Lia.assistant.ui.components.NovaButton
 import com.Lia.assistant.ui.components.NovaButtonStyle
 import com.Lia.assistant.ui.components.NovaGlassCard
@@ -92,6 +93,30 @@ object AccessKeyRules {
             hasRememberedKey = true
         )
     }
+
+    fun gateDecision(
+        bypassEnabled: Boolean,
+        endpointConfigured: Boolean,
+        info: LicenseInfo
+    ): LicenseGateResult {
+        if (bypassEnabled) {
+            return LicenseGateResult(allowed = true)
+        }
+        if (!endpointConfigured) {
+            return LicenseGateResult(
+                allowed = false,
+                message = "Licensing not configured in this direct build."
+            )
+        }
+        return if (info.active && !info.blocked) {
+            LicenseGateResult(allowed = true)
+        } else {
+            LicenseGateResult(
+                allowed = false,
+                message = info.statusText.ifBlank { "Activate an access key in Profile first." }
+            )
+        }
+    }
 }
 
 object AccessKeyManager {
@@ -122,6 +147,16 @@ object AccessKeyManager {
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     fun refreshInfo(context: Context) {
+        if (BuildConfig.LICENSE_BYPASS) {
+            _info.value = LicenseInfo(
+                active = true,
+                plan = "Debug Bypass",
+                statusText = "Debug bypass enabled",
+                blocked = false,
+                hasRememberedKey = false
+            )
+            return
+        }
         val p = prefs(context)
         val storedKey = p.getString(KEY_VALUE, "").orEmpty()
         if (storedKey.isBlank()) {
@@ -147,22 +182,22 @@ object AccessKeyManager {
     }
 
     fun canUseAssistant(context: Context): LicenseGateResult {
-        if (readEndpoint(context) == null) {
-            return LicenseGateResult(
-                allowed = false,
-                message = "Licensing not configured in this direct build."
+        if (BuildConfig.LICENSE_BYPASS) {
+            return AccessKeyRules.gateDecision(
+                bypassEnabled = true,
+                endpointConfigured = false,
+                info = _info.value
             )
         }
-        refreshInfo(context)
-        val current = _info.value
-        return if (current.active && !current.blocked) {
-            LicenseGateResult(allowed = true)
-        } else {
-            LicenseGateResult(
-                allowed = false,
-                message = current.statusText.ifBlank { "Activate an access key in Profile first." }
-            )
+        val endpointConfigured = readEndpoint(context) != null
+        if (endpointConfigured) {
+            refreshInfo(context)
         }
+        return AccessKeyRules.gateDecision(
+            bypassEnabled = false,
+            endpointConfigured = endpointConfigured,
+            info = _info.value
+        )
     }
 
     suspend fun activate(context: Context, key: String): LicenseGateResult = withContext(Dispatchers.IO) {
@@ -211,6 +246,7 @@ object AccessKeyManager {
     }
 
     suspend fun liveCheck(context: Context): Boolean = withContext(Dispatchers.IO) {
+        if (BuildConfig.LICENSE_BYPASS) return@withContext true
         val endpoint = readEndpoint(context) ?: return@withContext true
         val p = prefs(context)
         val storedKey = p.getString(KEY_VALUE, "").orEmpty()

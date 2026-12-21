@@ -74,7 +74,7 @@ fun ProfileScreen(
                     assistantDraft = it
                     savedBanner = false
                 },
-                placeholder = "Lia"
+                placeholder = "Joya"
             )
 
             Spacer(Modifier.height(NovaSpacing.lg))

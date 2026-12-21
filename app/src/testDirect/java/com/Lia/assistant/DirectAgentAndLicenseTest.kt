@@ -15,7 +15,9 @@ import com.Lia.assistant.agent.social.BlockerDetector
 import com.Lia.assistant.agent.social.SocialAgentController
 import com.Lia.assistant.agent.social.SocialTaskRequest
 import com.Lia.assistant.agent.social.TaskStateMachine
+import com.Lia.assistant.BuildConfig
 import com.Lia.assistant.license.AccessKeyRules
+import com.Lia.assistant.license.LicenseInfo
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -111,5 +113,34 @@ class DirectAgentAndLicenseTest {
         val blocked = AccessKeyRules.evaluate("Pro", now + 50_000L, blocked = true, nowMs = now)
         assertFalse(blocked.active)
         assertTrue(blocked.blocked)
+    }
+
+    @Test
+    fun licenseBypass_allowsDebugAndEnforcesReleaseGate() {
+        val unconfigured = LicenseInfo(active = false, statusText = "Licensing not configured")
+        // Debug bypass allows voice even without license config
+        val bypassed = AccessKeyRules.gateDecision(
+            bypassEnabled = true,
+            endpointConfigured = false,
+            info = unconfigured
+        )
+        assertTrue(bypassed.allowed)
+        assertTrue(BuildConfig.LICENSE_BYPASS)
+
+        // Release mode (bypassEnabled = false) still blocks when unconfigured or inactive
+        val releaseUnconfigured = AccessKeyRules.gateDecision(
+            bypassEnabled = false,
+            endpointConfigured = false,
+            info = unconfigured
+        )
+        assertFalse(releaseUnconfigured.allowed)
+        assertEquals("Licensing not configured in this direct build.", releaseUnconfigured.message)
+
+        val releaseActive = AccessKeyRules.gateDecision(
+            bypassEnabled = false,
+            endpointConfigured = true,
+            info = LicenseInfo(active = true, blocked = false)
+        )
+        assertTrue(releaseActive.allowed)
     }
 }

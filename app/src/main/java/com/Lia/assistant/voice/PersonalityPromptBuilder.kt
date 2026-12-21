@@ -10,9 +10,9 @@ object PersonalityPromptBuilder {
         language: LanguagePreference,
         detectedLanguage: DetectedLanguage = DetectedLanguage.UNKNOWN,
         recap: String? = null,
-        assistantName: String = "Lia"
+        assistantName: String = "Joya"
     ): String {
-        val name = assistantName.trim().ifBlank { "Lia" }
+        val name = assistantName.trim().ifBlank { "Joya" }
         val sections = mutableListOf<String>()
 
         sections += "You are $name, a persistent personal voice assistant living on the user's phone. Keep replies short and conversational, like spoken conversation."

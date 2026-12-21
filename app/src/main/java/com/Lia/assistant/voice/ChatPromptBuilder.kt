@@ -8,9 +8,9 @@ object ChatPromptBuilder {
     fun build(
         personality: Personality,
         language: LanguagePreference,
-        assistantName: String = "Lia"
+        assistantName: String = "Joya"
     ): String {
-        val name = assistantName.trim().ifBlank { "Lia" }
+        val name = assistantName.trim().ifBlank { "Joya" }
         return listOf(
             "You are $name, a personal AI companion. This is typed chat — never mention tapping, listening, microphones, or speaking.",
             personality.systemInstruction,

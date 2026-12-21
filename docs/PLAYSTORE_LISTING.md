@@ -1,4 +1,4 @@
-# Lia AI — Google Play Store Listing & Compliance Guide
+# Joya — Google Play Store Listing & Compliance Guide
 
 ## Artifact to Upload
 - Build variant: **`playRelease`** App Bundle (`.aab`)
@@ -6,12 +6,12 @@
 - Never upload the `direct` flavor to Google Play.
 
 ## Store Listing Copy
-- **App Title:** Lia AI
+- **App Title:** Joya
 - **Short Description:** Voice-first AI companion in Hindi, Hinglish, and English with 3D Website Forge.
 - **Full Description:**
-  Lia AI is a calm, real-time voice companion designed for everyday conversations in Hindi, Hinglish, and English. Pick from 10 distinct personalities, rename your assistant, chat via text or full-duplex voice powered by your own Gemini API key, open apps, call contacts, draft messages safely in your messaging apps, and create live 3D websites with Website Forge.
+  Joya is a calm, real-time voice companion designed for everyday conversations in Hindi, Hinglish, and English. Pick from 10 distinct personalities, rename your assistant, chat via text or full-duplex voice powered by your own Gemini API key, open apps, call contacts, draft messages safely in your messaging apps, and create live 3D websites with Website Forge.
 
-  In the Google Play edition, Lia never uses AccessibilityService, never reads your screen, and never sends SMS or social posts automatically — you always stay in control and tap Send yourself.
+  In the Google Play edition, Joya never uses AccessibilityService, never reads your screen, and never sends SMS or social posts automatically — you always stay in control and tap Send yourself.
 
 ## Data Safety Answers
 - **Data collected by developer:** None (no developer backend or telemetry in the Play flavor).

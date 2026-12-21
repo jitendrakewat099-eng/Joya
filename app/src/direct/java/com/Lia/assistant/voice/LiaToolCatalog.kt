@@ -71,7 +71,7 @@ object LiaToolCatalog {
                 params = mapOf(
                     "platform" to "INSTAGRAM or FACEBOOK",
                     "action" to "CREATE_POST, CREATE_REEL, CREATE_STORY, or TEXT_POST",
-                    "media_uri" to "content:// URI shared to Lia",
+                    "media_uri" to "content:// URI shared to Joya",
                     "caption" to "Post caption text",
                     "mode" to "DRAFT or PUBLISH",
                     "target_account" to "Optional target handle"

@@ -382,7 +382,7 @@ fun ForgeScreen(
                         )
                         Spacer(Modifier.height(NovaSpacing.sm))
                         Text(
-                            text = "Lia crafts a responsive, animated 3D single-file website live from Gemini.",
+                            text = "Joya crafts a responsive, animated 3D single-file website live from Gemini.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = colors.textSecondary
                         )

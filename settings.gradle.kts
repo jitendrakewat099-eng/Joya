@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Lia AI"
+rootProject.name = "Joya"
 
 include(":app")
