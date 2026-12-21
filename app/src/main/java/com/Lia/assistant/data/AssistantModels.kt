@@ -137,7 +137,7 @@ data class VoiceOption(
         val ALL = listOf(
             VoiceOption("aoede", "Aoede", "Warm, natural, balanced", "Aoede"),
             VoiceOption("kore", "Kore", "Crisp and articulate", "Kore"),
-            VoiceOption("leda", "Leda", "Gentle and calm", "Leda"),
+            VoiceOption("leda", "Leda", "Soft, gentle, warm female voice", "Leda"),
             VoiceOption("puck", "Puck", "Upbeat and expressive", "Puck"),
             VoiceOption("charon", "Charon", "Deep and steady", "Charon"),
             VoiceOption("fenrir", "Fenrir", "Bold and energetic", "Fenrir")
@@ -148,6 +148,6 @@ data class VoiceOption(
                 it.id.equals(name, ignoreCase = true) ||
                     it.displayName.equals(name, ignoreCase = true) ||
                     it.geminiVoiceName.equals(name, ignoreCase = true)
-            }?.geminiVoiceName ?: "Aoede"
+            }?.geminiVoiceName ?: "Leda"
     }
 }

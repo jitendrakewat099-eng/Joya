@@ -68,7 +68,7 @@ object PersonalityRepository {
                 fallbackPrefValue = NovaPreferences.getString(
                     appCtx,
                     NovaPreferences.Keys.VOICE_NAME,
-                    "Aoede"
+                    "Leda"
                 )
             )
         }
@@ -127,6 +127,6 @@ object PersonalityRepository {
         VoiceOption.toGeminiVoice(
             dataStoreValue?.trim()?.takeIf { it.isNotBlank() }
                 ?: fallbackPrefValue?.trim()?.takeIf { it.isNotBlank() }
-                ?: "Aoede"
+                ?: "Leda"
         )
 }

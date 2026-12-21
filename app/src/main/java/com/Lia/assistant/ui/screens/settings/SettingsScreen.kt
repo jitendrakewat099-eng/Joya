@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Animation
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.DarkMode
@@ -27,10 +28,13 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.TripOrigin
 import androidx.compose.material.icons.filled.Web
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -41,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.Lia.assistant.data.ApiKeyStore
 import com.Lia.assistant.data.LanguagePreference
@@ -60,6 +65,9 @@ import com.Lia.assistant.ui.theme.LocalBottomBarInset
 import com.Lia.assistant.ui.theme.LocalNovaColors
 import com.Lia.assistant.ui.theme.NovaSpacing
 import com.Lia.assistant.ui.theme.nightSky
+import com.Lia.assistant.voice.VoiceSessionManager
+import java.util.Locale
+import kotlin.math.roundToInt
 
 @Composable
 fun SettingsScreen(
@@ -153,16 +161,68 @@ fun SettingsScreen(
                 onClick = { showLanguagePicker = true }
             )
             NovaSettingsRow(
-                icon = Icons.Default.RecordVoiceOver,
-                title = "Voice",
-                value = appState.voiceName,
-                onClick = { showVoicePicker = true }
-            )
-            NovaSettingsRow(
                 icon = Icons.Default.Web,
                 title = "Website Forge",
                 subtitle = "Create & view generated 3D websites",
                 onClick = onOpenForge
+            )
+        }
+
+        NovaSectionHeader("Voice & Speed")
+        NovaGlassCard(elevation = 5.dp) {
+            NovaSettingsRow(
+                icon = Icons.Default.RecordVoiceOver,
+                title = "Voice",
+                subtitle = VoiceOption.ALL.firstOrNull {
+                    it.geminiVoiceName.equals(appState.voiceName, ignoreCase = true)
+                }?.description,
+                value = appState.voiceName,
+                onClick = { showVoicePicker = true }
+            )
+            Spacer(Modifier.height(NovaSpacing.xs))
+            NovaSettingsRow(
+                icon = Icons.Default.Speed,
+                title = "Speech Speed",
+                subtitle = "Slightly faster keeps replies lively and clear",
+                value = String.format(Locale.US, "%.1fx", appState.speechSpeed)
+            )
+            Slider(
+                value = appState.speechSpeed,
+                onValueChange = { appState.applySpeechSpeed(it) },
+                valueRange = 0.6f..1.6f,
+                steps = 9,
+                colors = SliderDefaults.colors(
+                    thumbColor = colors.accent,
+                    activeTrackColor = colors.accent,
+                    inactiveTrackColor = colors.surfaceBorder
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = NovaSpacing.sm)
+                    .testTag("speech_speed_slider")
+            )
+            Spacer(Modifier.height(NovaSpacing.xs))
+            NovaSettingsRow(
+                icon = Icons.AutoMirrored.Filled.VolumeUp,
+                title = "Voice Volume",
+                value = "${(appState.voiceVolume * 100f).roundToInt()}%"
+            )
+            Slider(
+                value = appState.voiceVolume,
+                onValueChange = {
+                    appState.applyVoiceVolume(it)
+                    VoiceSessionManager.setVolume(it)
+                },
+                valueRange = 0.1f..1.0f,
+                colors = SliderDefaults.colors(
+                    thumbColor = colors.accent,
+                    activeTrackColor = colors.accent,
+                    inactiveTrackColor = colors.surfaceBorder
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = NovaSpacing.sm)
+                    .testTag("voice_volume_slider")
             )
         }
 

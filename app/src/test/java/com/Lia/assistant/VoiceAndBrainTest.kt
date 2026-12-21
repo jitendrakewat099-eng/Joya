@@ -6,8 +6,11 @@ import com.Lia.assistant.data.DetectedLanguage
 import com.Lia.assistant.data.LanguagePreference
 import com.Lia.assistant.data.Personality
 import com.Lia.assistant.data.PersonalityRepository
+import com.Lia.assistant.data.VoiceOption
+import com.Lia.assistant.voice.ChatPromptBuilder
 import com.Lia.assistant.voice.ConversationMemory
 import com.Lia.assistant.voice.EchoGuardEngine
+import com.Lia.assistant.voice.IdentityResponder
 import com.Lia.assistant.voice.LanguageDetector
 import com.Lia.assistant.voice.PersonalityPromptBuilder
 import com.Lia.assistant.voice.ToolCallDeduplicator
@@ -187,5 +190,65 @@ class VoiceAndBrainTest {
         assertEquals("Rahul", ranked[0].name)
         assertEquals("Rahul Sharma", ranked[1].name)
         assertEquals("Amit Rahul", ranked[2].name)
+    }
+
+    @Test
+    fun identityResponder_handlesOfflineCreatorAndModelQueries() {
+        val expected = "मुझे जितेंद्र ने बनाया है, और मुझे इस पर गर्व है।"
+        assertEquals(expected, IdentityResponder.matchLocalReply("तुम्हें किसने बनाया"))
+        assertEquals(expected, IdentityResponder.matchLocalReply("तुम्हें किसने बनाया है?"))
+        assertEquals(expected, IdentityResponder.matchLocalReply("तुम्हारा मालिक कौन है"))
+        assertEquals(expected, IdentityResponder.matchLocalReply("tumhe kisne banaya"))
+        assertEquals(expected, IdentityResponder.matchLocalReply("Who made you?"))
+        assertEquals(expected, IdentityResponder.matchLocalReply("who created you"))
+        assertNull(IdentityResponder.matchLocalReply("कैसी हो"))
+        assertNull(IdentityResponder.matchLocalReply("आज मौसम कैसा है"))
+
+        val customOwner = IdentityResponder.creatorReply("तुम्हें किसने बनाया", ownerName = "राहुल")
+        assertEquals("मुझे राहुल ने बनाया है, और मुझे इस पर गर्व है।", customOwner)
+
+        val honesty = IdentityResponder.matchLocalReply("कौन सा मॉडल है?")
+        assertNotNull(honesty)
+        assertTrue(honesty!!.contains("Gemini"))
+        assertTrue(honesty.contains("जितेंद्र"))
+    }
+
+    @Test
+    fun promptBuilders_includeJoyaWarmToneDirectiveAndRules() {
+        val exactDirective = "तुम जोया हो, जितेंद्र की अपनी असिस्टेंट। हिंदी में अपनेपन से, करीबी दोस्त की तरह, छोटे जवाब दो।"
+
+        val voicePrompt = PersonalityPromptBuilder.build(
+            personality = Personality.FRIENDLY,
+            language = LanguagePreference.HINDI,
+            assistantName = "Joya",
+            userName = "Jitendra",
+            speechSpeed = 1.1f
+        )
+        assertTrue(voicePrompt.contains(exactDirective))
+        assertTrue(voicePrompt.contains("अरे वाह"))
+        assertTrue(voicePrompt.contains("चलो ठीक है"))
+        assertTrue(voicePrompt.contains("फ़िक्र मत करो, मैं हूँ ना"))
+        assertTrue(voicePrompt.contains("मुझे जितेंद्र ने बनाया है"))
+        assertTrue(voicePrompt.contains("two short words of empathy"))
+        assertTrue(voicePrompt.contains("1.1x"))
+        assertTrue(voicePrompt.contains("completely silent if the user says nothing"))
+        assertTrue(voicePrompt.contains("Never claim to be human"))
+        assertTrue(voicePrompt.contains("safety and health"))
+
+        val chatPrompt = ChatPromptBuilder.build(
+            personality = Personality.NORMAL,
+            language = LanguagePreference.AUTO,
+            assistantName = "Joya",
+            userName = "Jitendra"
+        )
+        assertTrue(chatPrompt.contains(exactDirective))
+        assertTrue(chatPrompt.contains("अरे वाह"))
+        assertTrue(chatPrompt.contains("मुझे जितेंद्र ने बनाया है"))
+        assertTrue(chatPrompt.contains("Never claim to be human"))
+        assertFalse(chatPrompt.contains("Voice delivery:"))
+
+        assertEquals("Leda", VoiceOption.toGeminiVoice(null))
+        assertEquals("Leda", VoiceOption.toGeminiVoice(""))
+        assertEquals("Aoede", VoiceOption.toGeminiVoice("Aoede"))
     }
 }

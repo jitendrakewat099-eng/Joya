@@ -47,7 +47,8 @@ class NovaAppState(context: Context) {
         private set
 
     var userName by mutableStateOf(
-        NovaPreferences.getString(appContext, NovaPreferences.Keys.USER_NAME, "")
+        NovaPreferences.getString(appContext, NovaPreferences.Keys.USER_NAME, "Jitendra")
+            .ifBlank { "Jitendra" }
     )
         private set
 
@@ -60,13 +61,13 @@ class NovaAppState(context: Context) {
 
     var voiceName by mutableStateOf(
         VoiceOption.toGeminiVoice(
-            NovaPreferences.getString(appContext, NovaPreferences.Keys.VOICE_NAME, "Aoede")
+            NovaPreferences.getString(appContext, NovaPreferences.Keys.VOICE_NAME, "Leda")
         )
     )
         private set
 
     var speechSpeed by mutableFloatStateOf(
-        NovaPreferences.getFloat(appContext, NovaPreferences.Keys.SPEECH_SPEED, 1.0f).coerceIn(0.6f, 1.6f)
+        NovaPreferences.getFloat(appContext, NovaPreferences.Keys.SPEECH_SPEED, 1.1f).coerceIn(0.6f, 1.6f)
     )
         private set
 

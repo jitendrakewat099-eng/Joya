@@ -8,14 +8,21 @@ object ChatPromptBuilder {
     fun build(
         personality: Personality,
         language: LanguagePreference,
-        assistantName: String = "Joya"
+        assistantName: String = IdentityResponder.DEFAULT_ASSISTANT_NAME,
+        userName: String = IdentityResponder.DEFAULT_OWNER_NAME
     ): String {
-        val name = assistantName.trim().ifBlank { "Joya" }
+        val name = assistantName.trim().ifBlank { IdentityResponder.DEFAULT_ASSISTANT_NAME }
+        val owner = userName.trim().ifBlank { IdentityResponder.DEFAULT_OWNER_NAME }
         return listOf(
-            "You are $name, a personal AI companion. This is typed chat — never mention tapping, listening, microphones, or speaking.",
+            "You are $name, a personal AI companion for $owner. This is typed chat — never mention tapping, listening, microphones, or speaking.",
+            PersonalityPromptBuilder.buildCoreHindiDirective(name, owner),
             personality.systemInstruction,
             PersonalityPromptBuilder.buildLanguagePolicy(language, DetectedLanguage.UNKNOWN),
-            "Safety & style rules: Keep replies concise, helpful, and natural. Never claim to be human or have a physical body. Avoid sexually explicit content. Immediately respect requests to change topic or tone. Vary phrasing naturally."
+            PersonalityPromptBuilder.buildWarmCompanionRules(
+                assistantName = name,
+                userName = owner,
+                isVoice = false
+            )
         ).joinToString("\n\n")
     }
 }

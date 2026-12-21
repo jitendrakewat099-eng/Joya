@@ -48,7 +48,7 @@ class GeminiLiveClient(
     @Volatile
     private var closedByClient = false
 
-    fun connect(systemInstruction: String, voiceName: String = "Aoede") {
+    fun connect(systemInstruction: String, voiceName: String = "Leda") {
         val cleanKey = apiKey.trim()
         if (cleanKey.isEmpty()) {
             listener.onError("Gemini API key is missing. Add it in Settings.")
@@ -144,7 +144,7 @@ class GeminiLiveClient(
                             "voiceConfig",
                             JSONObject().put(
                                 "prebuiltVoiceConfig",
-                                JSONObject().put("voiceName", voiceName.ifBlank { "Aoede" })
+                                JSONObject().put("voiceName", voiceName.ifBlank { "Leda" })
                             )
                         )
                     )

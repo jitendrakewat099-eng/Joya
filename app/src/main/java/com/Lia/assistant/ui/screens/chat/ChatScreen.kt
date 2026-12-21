@@ -74,12 +74,15 @@ import com.Lia.assistant.ui.theme.NovaRadii
 import com.Lia.assistant.ui.theme.NovaSpacing
 import com.Lia.assistant.ui.theme.depthSurface
 import com.Lia.assistant.ui.theme.nightSky
+import com.Lia.assistant.data.LanguagePreference
 import com.Lia.assistant.voice.ChatPromptBuilder
 import com.Lia.assistant.voice.ChatReplyResult
 import com.Lia.assistant.voice.ChatTurn
 import com.Lia.assistant.voice.GeminiTextClient
+import com.Lia.assistant.voice.IdentityResponder
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.util.Locale
 import java.util.UUID
 
 @Composable
@@ -148,6 +151,14 @@ fun ChatScreen(
         messages.add(ChatMessage(text = text, isUser = true))
         persistConversation()
 
+        val ownerName = appState.userName.ifBlank { IdentityResponder.DEFAULT_OWNER_NAME }
+        val localIdentityReply = IdentityResponder.matchLocalReply(text, ownerName)
+        if (localIdentityReply != null) {
+            messages.add(ChatMessage(text = localIdentityReply, isUser = false))
+            persistConversation()
+            return
+        }
+
         val forgePrompt = ForgeIntent.extract(text)
         if (forgePrompt != null) {
             val startResult = ForgeController.start(context, forgePrompt, isEdit = false)
@@ -171,7 +182,8 @@ fun ChatScreen(
         val systemPrompt = ChatPromptBuilder.build(
             personality = appState.personality,
             language = appState.language,
-            assistantName = appState.assistantName
+            assistantName = appState.assistantName,
+            userName = ownerName
         )
         val history = messages.filter { !it.isError && !it.isForgeLaunch }
             .map { ChatTurn(it.isUser, it.text) }
@@ -274,7 +286,18 @@ fun ChatScreen(
                             },
                             onSpeak = {
                                 if (ttsReady) {
-                                    tts.speak(msg.text, TextToSpeech.QUEUE_FLUSH, null, msg.id)
+                                    runCatching {
+                                        val hasDevanagari = msg.text.any { it in '\u0900'..'\u097F' }
+                                        if (hasDevanagari || appState.language == LanguagePreference.HINDI) {
+                                            val hindiLocale = Locale.forLanguageTag("hi-IN")
+                                            val status = tts.isLanguageAvailable(hindiLocale)
+                                            if (status >= TextToSpeech.LANG_AVAILABLE) {
+                                                tts.language = hindiLocale
+                                            }
+                                        }
+                                        tts.setSpeechRate(appState.speechSpeed.coerceIn(0.6f, 1.6f))
+                                        tts.speak(msg.text, TextToSpeech.QUEUE_FLUSH, null, msg.id)
+                                    }
                                 }
                             },
                             onRetry = {

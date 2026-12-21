@@ -178,6 +178,16 @@ object VoiceSessionManager {
             val personality = PersonalityRepository.getPersonality(ctx)
             val language = PersonalityRepository.getLanguage(ctx)
             val assistantName = PersonalityRepository.getAssistantName(ctx)
+            val userName = NovaPreferences.getString(
+                ctx,
+                NovaPreferences.Keys.USER_NAME,
+                IdentityResponder.DEFAULT_OWNER_NAME
+            ).ifBlank { IdentityResponder.DEFAULT_OWNER_NAME }
+            val speechSpeed = NovaPreferences.getFloat(
+                ctx,
+                NovaPreferences.Keys.SPEECH_SPEED,
+                1.1f
+            ).coerceIn(0.6f, 1.6f)
             val voiceName = VoiceOption.toGeminiVoice(PersonalityRepository.getVoiceName(ctx))
 
             _currentPersonality.value = personality
@@ -189,7 +199,9 @@ object VoiceSessionManager {
                 language = language,
                 detectedLanguage = _detectedLanguage.value,
                 recap = recap,
-                assistantName = assistantName
+                assistantName = assistantName,
+                userName = userName,
+                speechSpeed = speechSpeed
             )
 
             val apiKey = ApiKeyStore.getKey(ctx)
