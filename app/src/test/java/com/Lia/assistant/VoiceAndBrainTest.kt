@@ -8,6 +8,8 @@ import com.Lia.assistant.data.LanguagePreference
 import com.Lia.assistant.data.Personality
 import com.Lia.assistant.data.PersonalityRepository
 import com.Lia.assistant.data.VoiceOption
+import com.Lia.assistant.voice.CameraCommandParser
+import com.Lia.assistant.voice.CameraVoiceCommand
 import com.Lia.assistant.voice.ChatPromptBuilder
 import com.Lia.assistant.voice.ChatTurn
 import com.Lia.assistant.voice.ConversationMemory
@@ -18,6 +20,9 @@ import com.Lia.assistant.voice.LanguageDetector
 import com.Lia.assistant.voice.LiveAudioIO
 import com.Lia.assistant.voice.PersonalityPromptBuilder
 import com.Lia.assistant.voice.PromptDeliveryController
+import com.Lia.assistant.voice.QuietEndReason
+import com.Lia.assistant.voice.QuietModeController
+import com.Lia.assistant.voice.QuietPhase
 import com.Lia.assistant.voice.ToolCallDeduplicator
 import com.Lia.assistant.voice.VoiceLatencyTracker
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -243,7 +248,8 @@ class VoiceAndBrainTest {
         assertTrue(voicePrompt.contains("completely silent if the user says nothing"))
         assertTrue(voicePrompt.contains("Never claim to be human"))
         assertTrue(voicePrompt.contains("safety and health"))
-        assertTrue(voicePrompt.contains("NOT a romantic partner"))
+        assertTrue(voicePrompt.contains("girlfriend-style AI companion"))
+        assertTrue(voicePrompt.contains("enter_quiet_mode"))
         assertTrue(voicePrompt.contains("passwords, OTPs"))
         assertTrue(voicePrompt.contains("real-life relationships"))
         assertTrue(voicePrompt.contains("Coding partner"))
@@ -385,5 +391,72 @@ class VoiceAndBrainTest {
         assertTrue(voicePrompt.contains("get_setting_status"))
         assertTrue(voicePrompt.contains("change_setting"))
         assertTrue(voicePrompt.contains("loud, crisp, clear"))
+    }
+
+    @Test
+    fun quietModeController_parsesDurationsWakeWordsAndBuffersUtterances() {
+        assertEquals(10, QuietModeController.parseStartMinutes("10 मिनट शांत रहो"))
+        assertEquals(10, QuietModeController.parseStartMinutes("१० मिनट शांत रहो"))
+        assertEquals(5, QuietModeController.parseStartMinutes("5 minute chup raho"))
+        assertEquals(10, QuietModeController.parseStartMinutes("थोड़ी देर चुप रहो"))
+        assertEquals(30, QuietModeController.parseStartMinutes("आधे घंटे शांत रहो"))
+        assertEquals(60, QuietModeController.parseStartMinutes("1 hour be quiet"))
+        assertNull(QuietModeController.parseStartMinutes("आज मौसम कैसा है"))
+
+        assertTrue(QuietModeController.isWakeCommand("उठो"))
+        assertTrue(QuietModeController.isWakeCommand("वापस आओ"))
+        assertTrue(QuietModeController.isWakeCommand("wapas aao"))
+        assertTrue(QuietModeController.isWakeCommand("wake up"))
+        assertTrue(QuietModeController.isWakeCommand("बोलो"))
+        assertFalse(QuietModeController.isWakeCommand("मत बोलो"))
+        assertFalse(QuietModeController.isWakeCommand("अभी मत बोलो"))
+        assertFalse(QuietModeController.isWakeCommand("चलो चाय पीते हैं"))
+
+        QuietModeController.reset()
+        assertEquals(QuietPhase.OFF, QuietModeController.phase.value)
+        assertEquals(10, QuietModeController.beginQuiet(10, nowMs = 1_000L))
+        assertEquals(QuietPhase.ARMING_ACK, QuietModeController.phase.value)
+        assertFalse(QuietModeController.isSilencedNow())
+
+        // Nothing recorded before ack finishes
+        QuietModeController.recordHeardDuringSilence("ignored")
+        QuietModeController.activateSilenceNow()
+        assertTrue(QuietModeController.isSilencedNow())
+
+        QuietModeController.recordHeardDuringSilence("क्या तुम सुन रही हो")
+        QuietModeController.recordHeardDuringSilence("बैटरी कितनी है")
+        assertEquals(600_000L, QuietModeController.remainingMs(nowMs = 1_000L))
+
+        val info = QuietModeController.endQuiet(QuietEndReason.WOKE_BY_USER)
+        assertNotNull(info)
+        assertEquals(2, info!!.heardDuringSilence.size)
+        assertEquals(QuietPhase.OFF, QuietModeController.phase.value)
+
+        val resume = QuietModeController.buildResumePrompt(info)
+        assertTrue(resume.contains("चुप्पी खत्म हो गई"))
+        assertTrue(resume.contains("बैटरी कितनी है"))
+    }
+
+    @Test
+    fun cameraCommandParser_andLiveCameraPrompt_matchRequirements() {
+        assertEquals(CameraVoiceCommand.OFF, CameraCommandParser.parse("कैमरा देखना बंद करो"))
+        assertEquals(CameraVoiceCommand.OFF, CameraCommandParser.parse("stop looking"))
+        assertEquals(CameraVoiceCommand.OFF, CameraCommandParser.parse("मत देखो"))
+        assertEquals(CameraVoiceCommand.BACK, CameraCommandParser.parse("पीछे वाला कैमरा चालू करो"))
+        assertEquals(CameraVoiceCommand.FRONT, CameraCommandParser.parse("front camera"))
+        assertEquals(CameraVoiceCommand.ON, CameraCommandParser.parse("कैमरा चालू करो"))
+        assertNull(CameraCommandParser.parse("आज मौसम कैसा है"))
+
+        val voicePrompt = PersonalityPromptBuilder.build(
+            personality = Personality.FRIENDLY,
+            language = LanguagePreference.HINDI,
+            assistantName = "Joya",
+            userName = "Jitendra"
+        )
+        assertTrue(voicePrompt.contains("Live camera assistant rules"))
+        assertTrue(voicePrompt.contains("facial expressions"))
+        assertTrue(voicePrompt.contains("blurry, dark, or unclear"))
+        assertTrue(voicePrompt.contains("control_camera"))
+        assertTrue(voicePrompt.contains("strictly for this live conversation"))
     }
 }

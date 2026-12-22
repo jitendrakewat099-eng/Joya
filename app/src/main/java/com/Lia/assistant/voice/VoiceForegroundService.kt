@@ -55,11 +55,11 @@ class VoiceForegroundService : Service() {
         ensureNotificationChannel(name)
         val notification = buildNotification(name)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-            )
+            var serviceType = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            if (LiveCameraController.hasPermission(this)) {
+                serviceType = serviceType or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
+            }
+            startForeground(NOTIFICATION_ID, notification, serviceType)
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }

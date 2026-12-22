@@ -158,5 +158,24 @@ object LiaToolCatalog {
                 required = listOf("setting")
             )
         )
+        put(
+            functionDecl(
+                name = "enter_quiet_mode",
+                description = "Stay completely silent for the requested number of minutes (default 10 if unspecified) while continuing to listen quietly until the timer ends or the user says wake up / come back.",
+                params = mapOf(
+                    "minutes" to "Number of minutes to stay silent (integer as string, default 10)"
+                )
+            )
+        )
+        put(
+            functionDecl(
+                name = "control_camera",
+                description = "Turn live camera viewing on or off, switch between front and back camera, or acknowledge ignoring an object in view.",
+                params = mapOf(
+                    "action" to "on, off, front, back, or ignore"
+                ),
+                required = listOf("action")
+            )
+        )
     }
 }

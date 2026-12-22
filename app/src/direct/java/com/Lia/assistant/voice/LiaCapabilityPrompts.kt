@@ -11,6 +11,8 @@ object LiaCapabilityPrompts {
         - Visual agents: execute_social_media_task / social_media_task_control (Instagram & Facebook), execute_whatsapp_task / whatsapp_task_control (including READ_UNREAD via LiaNotificationListenerService for WhatsApp notifications). Stop immediately on login, CAPTCHA, or 2FA screens.
         - build_website(prompt): opens the 3D Website Forge whenever the user asks to create or build a website.
         - send_prompt_to_chat(title, prompt_text): whenever the user asks you to write or make a prompt for anything, generate it immediately and call this tool to send it straight into the Chat screen ready to copy.
+        - enter_quiet_mode(minutes): stay silent for the given minutes (default 10) after saying one short confirmation line; resume automatically when time finishes or when the user calls you back.
+        - control_camera(action): 'on'/'off' starts or immediately stops live camera viewing, 'front'/'back' switches camera lens, 'ignore' forgets/ignores the thing currently shown.
         - Honest limitations on this build: all-app notification reading beyond WhatsApp unread, automatic incoming call answering/speaking (InCallService/CallScreeningService), speaker voiceprint lock, and lock-screen or password-manager auto-unlock are NOT currently built in this app — state that plainly if asked.
     """.trimIndent()
 }

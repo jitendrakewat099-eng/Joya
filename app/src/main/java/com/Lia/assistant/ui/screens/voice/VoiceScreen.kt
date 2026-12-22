@@ -28,6 +28,8 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.filled.VideocamOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.runtime.Composable
@@ -55,6 +57,7 @@ import com.Lia.assistant.ui.components.NovaButton
 import com.Lia.assistant.ui.theme.LocalNovaColors
 import com.Lia.assistant.ui.theme.NovaRadii
 import com.Lia.assistant.ui.theme.NovaSpacing
+import com.Lia.assistant.voice.LiveCameraController
 import com.Lia.assistant.voice.VoiceForegroundService
 import com.Lia.assistant.voice.VoiceSessionManager
 
@@ -72,6 +75,8 @@ fun VoiceScreen(
 
     val orbState by VoiceSessionManager.state.collectAsStateWithLifecycle()
     val muted by VoiceSessionManager.muted.collectAsStateWithLifecycle()
+    val cameraOn by LiveCameraController.isCameraOn.collectAsStateWithLifecycle()
+    val userPausedCamera by LiveCameraController.userPausedCamera.collectAsStateWithLifecycle()
 
     val lifecycleOwner = LocalLifecycleOwner.current
     var hasMicPermission by remember {
@@ -79,6 +84,9 @@ fun VoiceScreen(
             ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
                 PackageManager.PERMISSION_GRANTED
         )
+    }
+    var hasCameraPermission by remember {
+        mutableStateOf(LiveCameraController.hasPermission(context))
     }
     var hasApiKey by remember { mutableStateOf(ApiKeyStore.hasKey(context)) }
 
@@ -90,10 +98,21 @@ fun VoiceScreen(
                     context,
                     Manifest.permission.RECORD_AUDIO
                 ) == PackageManager.PERMISSION_GRANTED
+                hasCameraPermission = LiveCameraController.hasPermission(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasCameraPermission = granted || LiveCameraController.hasPermission(context)
+        if (hasCameraPermission && hasMicPermission && ApiKeyStore.hasKey(context)) {
+            VoiceForegroundService.start(context)
+            VoiceSessionManager.ensureCameraStarted(context)
+        }
     }
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -103,8 +122,13 @@ fun VoiceScreen(
             ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
                 PackageManager.PERMISSION_GRANTED
         hasMicPermission = micGranted
+        hasCameraPermission = grants[Manifest.permission.CAMERA] == true ||
+            LiveCameraController.hasPermission(context)
         if (micGranted && ApiKeyStore.hasKey(context)) {
             VoiceForegroundService.start(context)
+            if (hasCameraPermission) {
+                VoiceSessionManager.ensureCameraStarted(context)
+            }
         }
     }
 
@@ -112,9 +136,13 @@ fun VoiceScreen(
         if (!hasApiKey) return@LaunchedEffect
         if (hasMicPermission) {
             VoiceForegroundService.start(context)
+            if (hasCameraPermission) {
+                VoiceSessionManager.ensureCameraStarted(context)
+            }
         } else {
             val perms = buildList {
                 add(Manifest.permission.RECORD_AUDIO)
+                add(Manifest.permission.CAMERA)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     add(Manifest.permission.POST_NOTIFICATIONS)
                 }
@@ -128,6 +156,7 @@ fun VoiceScreen(
         muted -> colors.warning
         else -> colors.surfaceBorder
     }
+    val cameraActiveVisual = hasCameraPermission && cameraOn && !userPausedCamera
 
     Box(
         modifier = Modifier
@@ -173,14 +202,19 @@ fun VoiceScreen(
                 NovaButton(
                     text = "Allow Mic",
                     onClick = {
-                        permissionLauncher.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
+                        permissionLauncher.launch(
+                            arrayOf(
+                                Manifest.permission.RECORD_AUDIO,
+                                Manifest.permission.CAMERA
+                            )
+                        )
                     },
                     icon = Icons.Default.Mic
                 )
             }
         }
 
-        // Plain bottom control bar: Mute, Stop, Close
+        // Plain bottom control bar: Mute, Camera, Stop, Close
         Row(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -188,7 +222,7 @@ fun VoiceScreen(
                 .background(colors.surfaceRaised)
                 .border(BorderStroke(1.dp, colors.surfaceBorder), RoundedCornerShape(NovaRadii.pill))
                 .padding(horizontal = NovaSpacing.lg, vertical = NovaSpacing.sm),
-            horizontalArrangement = Arrangement.spacedBy(NovaSpacing.xl),
+            horizontalArrangement = Arrangement.spacedBy(NovaSpacing.md),
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(
@@ -202,6 +236,26 @@ fun VoiceScreen(
                     imageVector = if (muted) Icons.Default.MicOff else Icons.Default.Mic,
                     contentDescription = if (muted) "Unmute microphone" else "Mute microphone",
                     tint = if (muted) colors.warning else colors.textPrimary
+                )
+            }
+
+            IconButton(
+                onClick = {
+                    if (!hasCameraPermission) {
+                        cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                    } else {
+                        VoiceSessionManager.toggleCamera(context)
+                    }
+                },
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(if (cameraActiveVisual) colors.surface else colors.warning.copy(alpha = 0.22f))
+                    .testTag("voice_camera_button")
+            ) {
+                Icon(
+                    imageVector = if (cameraActiveVisual) Icons.Default.Videocam else Icons.Default.VideocamOff,
+                    contentDescription = if (cameraActiveVisual) "Turn camera off" else "Turn camera on",
+                    tint = if (cameraActiveVisual) colors.textPrimary else colors.warning
                 )
             }
 

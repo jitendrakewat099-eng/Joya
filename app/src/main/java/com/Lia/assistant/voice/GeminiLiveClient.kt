@@ -114,6 +114,22 @@ class GeminiLiveClient(
         return ws.send(msg.toString())
     }
 
+    fun sendVideoFrame(jpegBytes: ByteArray): Boolean {
+        val ws = webSocket ?: return false
+        if (jpegBytes.isEmpty()) return false
+        val encoded = Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
+        val msg = JSONObject().put(
+            "realtimeInput",
+            JSONObject().put(
+                "video",
+                JSONObject()
+                    .put("mimeType", "image/jpeg")
+                    .put("data", encoded)
+            )
+        )
+        return ws.send(msg.toString())
+    }
+
     fun sendToolResponse(id: String, name: String, resultJson: JSONObject): Boolean {
         val ws = webSocket ?: return false
         val responseEntry = JSONObject()
@@ -123,6 +139,22 @@ class GeminiLiveClient(
         val msg = JSONObject().put(
             "toolResponse",
             JSONObject().put("functionResponses", JSONArray().put(responseEntry))
+        )
+        return ws.send(msg.toString())
+    }
+
+    fun sendClientTextTurn(text: String): Boolean {
+        val ws = webSocket ?: return false
+        val clean = text.trim()
+        if (clean.isEmpty()) return false
+        val turn = JSONObject()
+            .put("role", "user")
+            .put("parts", JSONArray().put(JSONObject().put("text", clean)))
+        val msg = JSONObject().put(
+            "clientContent",
+            JSONObject()
+                .put("turns", JSONArray().put(turn))
+                .put("turnComplete", true)
         )
         return ws.send(msg.toString())
     }

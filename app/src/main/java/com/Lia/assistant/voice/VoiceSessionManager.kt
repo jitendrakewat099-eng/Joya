@@ -2,6 +2,7 @@ package com.Lia.assistant.voice
 
 import android.content.Context
 import com.Lia.assistant.action.ActionExecutor
+import com.Lia.assistant.action.DeviceControlHelper
 import com.Lia.assistant.action.InstalledAppLabelCache
 import com.Lia.assistant.data.ApiKeyStore
 import com.Lia.assistant.data.DetectedLanguage
@@ -82,6 +83,8 @@ object VoiceSessionManager {
     private var audioIO: LiveAudioIO? = null
     private var reconnectJob: Job? = null
     private var playbackWatchdogJob: Job? = null
+    private var quietTimerJob: Job? = null
+    private var quietAckFallbackJob: Job? = null
 
     @Volatile
     private var micStartedForEpoch = -1L
@@ -127,6 +130,10 @@ object VoiceSessionManager {
         memory.clear()
         latencyTracker.reset()
         EchoGuard.reset()
+        quietTimerJob?.cancel(); quietTimerJob = null
+        quietAckFallbackJob?.cancel(); quietAckFallbackJob = null
+        QuietModeController.reset()
+        LiveCameraController.resetUserPreference()
         reconnectAttempts = 0
         isPlayingTurn = false
         micStartedForEpoch = -1L
@@ -193,7 +200,29 @@ object VoiceSessionManager {
             _currentPersonality.value = personality
             _currentLanguage.value = language
 
-            val recap = if (isResuming) memory.recap() else null
+            val batteryHint = runCatching {
+                val b = DeviceControlHelper.getBatteryStatus(ctx)
+                val pct = b.optInt("percent", -1)
+                val charging = b.optBoolean("is_charging", false)
+                if (pct in 1..20 && !charging) {
+                    "Live phone note: battery is low at $pct% and discharging — warmly remind $userName once to charge the phone."
+                } else null
+            }.getOrNull()
+
+            val cameraHint = when {
+                !LiveCameraController.hasPermission(ctx) ->
+                    "Live camera status: Camera permission is NOT granted right now. Do NOT pretend you can see $userName; say honestly if asked."
+                LiveCameraController.userPausedCamera.value ->
+                    "Live camera status: Camera is currently turned OFF by $userName. Do NOT pretend you can see right now until turned back on."
+                else -> null
+            }
+
+            val recap = listOfNotNull(
+                if (isResuming) memory.recap() else null,
+                batteryHint,
+                cameraHint
+            ).joinToString("\n").takeIf { it.isNotBlank() }
+
             val prompt = PersonalityPromptBuilder.build(
                 personality = personality,
                 language = language,
@@ -236,10 +265,15 @@ object VoiceSessionManager {
                     _statusText.value = "Microphone unavailable"
                 }
             }
+            startLiveCameraIfAllowed(ctx)
         }
 
         override fun onAudioChunk(bytes: ByteArray) {
             if (!isCurrent()) return
+            if (QuietModeController.isSilencedNow()) {
+                _amplitude.value = 0f
+                return
+            }
             if (!isPlayingTurn) {
                 isPlayingTurn = true
                 EchoGuard.notifyPlaybackStarted()
@@ -256,6 +290,37 @@ object VoiceSessionManager {
             if (!isCurrent()) return
             val clean = text.trim()
             if (clean.isEmpty()) return
+
+            val camCmd = CameraCommandParser.parse(clean)
+            if (camCmd == CameraVoiceCommand.OFF) {
+                LiveCameraController.pauseByUser()
+            }
+
+            if (QuietModeController.isSilencedNow()) {
+                _lastUserTranscript.value = ""
+                if (QuietModeController.isWakeCommand(clean)) {
+                    resumeFromQuietMode(QuietEndReason.WOKE_BY_USER, assistantName)
+                } else {
+                    QuietModeController.recordHeardDuringSilence(clean)
+                    memory.add(ConversationMemory.Role.USER, clean)
+                }
+                return
+            }
+
+            when (camCmd) {
+                CameraVoiceCommand.ON -> resumeCameraByUser(ctx)
+                CameraVoiceCommand.FRONT -> switchCameraLens(ctx, front = true)
+                CameraVoiceCommand.BACK -> switchCameraLens(ctx, front = false)
+                else -> Unit
+            }
+
+            if (!QuietModeController.isActive()) {
+                val quietMins = QuietModeController.parseStartMinutes(clean)
+                if (quietMins != null) {
+                    armQuietMode(quietMins, epoch, assistantName)
+                }
+            }
+
             _lastUserTranscript.value = clean
             memory.add(ConversationMemory.Role.USER, clean)
             val detected = LanguageDetector.detect(clean)
@@ -266,6 +331,10 @@ object VoiceSessionManager {
 
         override fun onOutputTranscript(text: String) {
             if (!isCurrent()) return
+            if (QuietModeController.isSilencedNow()) {
+                _lastAssistantTranscript.value = ""
+                return
+            }
             val clean = text.trim()
             if (clean.isEmpty()) return
             _lastAssistantTranscript.value = clean
@@ -284,6 +353,66 @@ object VoiceSessionManager {
                 ForgeController.requestOpen()
                 val resultJson = JSONObject().put("result", "forge_started")
                     .put("status", startResult.spokenSummary())
+                liveClient?.sendToolResponse(id, name, resultJson)
+                latencyTracker.markToolEnd()
+                return
+            }
+
+            if (name == "enter_quiet_mode") {
+                val minsRaw = args.optString("minutes").trim().toIntOrNull()
+                    ?: args.optInt("minutes", QuietModeController.DEFAULT_QUIET_MINUTES)
+                val safeMins = armQuietMode(minsRaw, epoch, assistantName)
+                val ack = QuietModeController.ackLineHindi(safeMins)
+                val resultJson = JSONObject()
+                    .put("result", "quiet_mode_armed")
+                    .put("minutes", safeMins)
+                    .put("say_once", ack)
+                    .put("note", "Say ONLY '$ack' once and then stay completely silent until the timer ends or the user calls you back.")
+                liveClient?.sendToolResponse(id, name, resultJson)
+                latencyTracker.markToolEnd()
+                return
+            }
+
+            if (name == "control_camera") {
+                val action = args.optString("action").trim().lowercase()
+                val resultJson = when (action) {
+                    "off", "stop", "pause", "close" -> {
+                        LiveCameraController.pauseByUser()
+                        JSONObject()
+                            .put("result", "camera_off")
+                            .put("status", "Camera stopped immediately. Confirm briefly in one line.")
+                    }
+                    "on", "start", "resume", "open" -> {
+                        val started = resumeCameraByUser(ctx)
+                        if (started) {
+                            JSONObject()
+                                .put("result", "camera_on")
+                                .put("status", "Live camera turned on.")
+                        } else {
+                            JSONObject()
+                                .put("result", "camera_permission_needed")
+                                .put("status", "Camera permission is not granted yet. Tell the user plainly.")
+                        }
+                    }
+                    "front", "selfie" -> {
+                        val started = switchCameraLens(ctx, front = true)
+                        JSONObject()
+                            .put("result", if (started) "camera_front" else "camera_permission_needed")
+                            .put("status", if (started) "Switched to front camera." else "Camera permission is missing.")
+                    }
+                    "back", "rear" -> {
+                        val started = switchCameraLens(ctx, front = false)
+                        JSONObject()
+                            .put("result", if (started) "camera_back" else "camera_permission_needed")
+                            .put("status", if (started) "Switched to back camera." else "Camera permission is missing.")
+                    }
+                    "ignore", "forget" -> {
+                        JSONObject()
+                            .put("result", "ignored")
+                            .put("status", "Ignored and not saved. Acknowledge briefly and move on.")
+                    }
+                    else -> JSONObject().put("error", "Unknown camera action: $action")
+                }
                 liveClient?.sendToolResponse(id, name, resultJson)
                 latencyTracker.markToolEnd()
                 return
@@ -330,6 +459,15 @@ object VoiceSessionManager {
         override fun onTurnComplete() {
             if (!isCurrent()) return
             finishPlaybackTurn(assistantName)
+            if (QuietModeController.phase.value == QuietPhase.ARMING_ACK) {
+                quietAckFallbackJob?.cancel()
+                quietAckFallbackJob = null
+                QuietModeController.activateSilenceNow()
+                audioIO?.flushPlayback()
+                _amplitude.value = 0f
+                _lastAssistantTranscript.value = ""
+                _lastUserTranscript.value = ""
+            }
             latencyTracker.markTurnComplete()
         }
 
@@ -421,6 +559,86 @@ object VoiceSessionManager {
         audioIO?.setVolume(volume)
     }
 
+    fun ensureCameraStarted(context: Context) {
+        val ctx = appContext ?: context.applicationContext
+        if (!_isActive.value) return
+        startLiveCameraIfAllowed(ctx)
+    }
+
+    fun toggleCamera(context: Context) {
+        val ctx = appContext ?: context.applicationContext
+        if (LiveCameraController.isCameraOn.value && !LiveCameraController.userPausedCamera.value) {
+            LiveCameraController.pauseByUser()
+        } else {
+            resumeCameraByUser(ctx)
+        }
+    }
+
+    fun switchCameraLens(context: Context, front: Boolean): Boolean {
+        val ctx = appContext ?: context.applicationContext
+        return LiveCameraController.switchLens(ctx, front) { jpeg ->
+            sendLiveVideoFrame(jpeg)
+        }
+    }
+
+    private fun resumeCameraByUser(ctx: Context): Boolean =
+        LiveCameraController.resumeByUser(ctx) { jpeg ->
+            sendLiveVideoFrame(jpeg)
+        }
+
+    private fun startLiveCameraIfAllowed(ctx: Context) {
+        LiveCameraController.startIfAllowed(ctx) { jpeg ->
+            sendLiveVideoFrame(jpeg)
+        }
+    }
+
+    private fun sendLiveVideoFrame(jpeg: ByteArray) {
+        if (!_isActive.value) return
+        if (QuietModeController.isSilencedNow()) return
+        if (LiveCameraController.userPausedCamera.value) return
+        liveClient?.sendVideoFrame(jpeg)
+    }
+
+    private fun armQuietMode(minutes: Int, epoch: Long, assistantName: String): Int {
+        val safeMinutes = if (QuietModeController.isActive()) {
+            QuietModeController.configuredMinutes
+        } else {
+            QuietModeController.beginQuiet(minutes)
+        }
+        quietTimerJob?.cancel()
+        quietTimerJob = scope.launch {
+            delay(QuietModeController.remainingMs().coerceAtLeast(1_000L))
+            if (_isActive.value && sessionEpoch.get() == epoch && QuietModeController.isActive()) {
+                resumeFromQuietMode(QuietEndReason.TIMER_EXPIRED, assistantName)
+            }
+        }
+        if (QuietModeController.phase.value == QuietPhase.ARMING_ACK && quietAckFallbackJob?.isActive != true) {
+            quietAckFallbackJob = scope.launch {
+                delay(4_000L)
+                if (_isActive.value && sessionEpoch.get() == epoch && QuietModeController.phase.value == QuietPhase.ARMING_ACK) {
+                    QuietModeController.activateSilenceNow()
+                    audioIO?.flushPlayback()
+                    _amplitude.value = 0f
+                    _lastAssistantTranscript.value = ""
+                    _lastUserTranscript.value = ""
+                }
+            }
+        }
+        return safeMinutes
+    }
+
+    private fun resumeFromQuietMode(reason: QuietEndReason, assistantName: String) {
+        quietTimerJob?.cancel()
+        quietTimerJob = null
+        quietAckFallbackJob?.cancel()
+        quietAckFallbackJob = null
+        val info = QuietModeController.endQuiet(reason) ?: return
+        _state.value = NovaOrbState.THINKING
+        _statusText.value = "$assistantName is back..."
+        val resumePrompt = QuietModeController.buildResumePrompt(info)
+        liveClient?.sendClientTextTurn(resumePrompt)
+    }
+
     fun stop() {
         sessionEpoch.incrementAndGet()
         _isActive.value = false
@@ -428,6 +646,12 @@ object VoiceSessionManager {
         reconnectJob = null
         playbackWatchdogJob?.cancel()
         playbackWatchdogJob = null
+        quietTimerJob?.cancel()
+        quietTimerJob = null
+        quietAckFallbackJob?.cancel()
+        quietAckFallbackJob = null
+        QuietModeController.reset()
+        LiveCameraController.stop()
         isPlayingTurn = false
         micStartedForEpoch = -1L
 
