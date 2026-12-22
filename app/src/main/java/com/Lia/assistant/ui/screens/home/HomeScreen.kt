@@ -150,12 +150,46 @@ fun HomeScreen(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(bgTop, bgPrimary, bgPrimary)
-                )
-            )
+            .background(bgPrimary)
     ) {
+        // Full-screen unmodified user photo spanning edge-to-edge from top to bottom
+        Image(
+            painter = painterResource(id = R.drawable.user_hero_photo),
+            contentDescription = "$displayUserName's photo",
+            contentScale = ContentScale.Crop,
+            alignment = Alignment.Center,
+            modifier = Modifier.fillMaxSize()
+        )
+
+        // Soft purple/pink atmospheric scrim so the full photo shows top-to-bottom while keeping UI crisp
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0f to Color(0xFF0A0618).copy(alpha = 0.56f),
+                        0.28f to Color.Transparent,
+                        0.55f to purpleGlow.copy(alpha = 0.18f),
+                        0.78f to bgPrimary.copy(alpha = 0.44f),
+                        1f to bgPrimary.copy(alpha = 0.68f)
+                    )
+                )
+        )
+
+        // Subtle side vignette melting edges into purple/pink glow
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.horizontalGradient(
+                        0f to purpleGlow.copy(alpha = 0.26f),
+                        0.20f to Color.Transparent,
+                        0.80f to Color.Transparent,
+                        1f to pinkGlow.copy(alpha = 0.22f)
+                    )
+                )
+        )
+
         val heroHeight = (maxHeight * 0.44f).coerceIn(270.dp, 400.dp)
         val micOuterSize = (maxWidth * 0.34f).coerceIn(124.dp, 148.dp)
 
@@ -167,7 +201,7 @@ fun HomeScreen(
                 .padding(bottom = bottomBarInset + NovaSpacing.md),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Full-bleed hero area with ONLY the user's own photo melting into purple/pink glow
+            // Hero area header & glowing waves kept in exact same position over the full-screen photo
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -179,43 +213,6 @@ fun HomeScreen(
                         .height(heroHeight)
                         .align(Alignment.TopCenter)
                 ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.user_hero_photo),
-                        contentDescription = "$displayUserName's photo",
-                        contentScale = ContentScale.Crop,
-                        alignment = BiasAlignment(horizontalBias = 0f, verticalBias = 0.08f),
-                        modifier = Modifier.fillMaxSize()
-                    )
-
-                    // Subtle purple/pink atmospheric edge melt with dark top scrim for readable white text in both themes
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    0f to Color(0xFF0A0618).copy(alpha = 0.62f),
-                                    0.32f to Color.Transparent,
-                                    0.64f to purpleGlow.copy(alpha = 0.28f),
-                                    0.86f to bgPrimary.copy(alpha = 0.80f),
-                                    1f to bgPrimary
-                                )
-                            )
-                    )
-
-                    // Side vignette melting photo edges into purple glow
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.horizontalGradient(
-                                    0f to purpleGlow.copy(alpha = 0.34f),
-                                    0.22f to Color.Transparent,
-                                    0.78f to Color.Transparent,
-                                    1f to pinkGlow.copy(alpha = 0.28f)
-                                )
-                            )
-                    )
-
                     // Glowing sweeping purple-pink waves along the bottom horizon
                     Canvas(
                         modifier = Modifier
@@ -245,9 +242,9 @@ fun HomeScreen(
                             path = waveFill,
                             brush = Brush.verticalGradient(
                                 colors = listOf(
-                                    purpleGlow.copy(alpha = 0.28f),
-                                    bgPrimary.copy(alpha = 0.94f),
-                                    bgPrimary
+                                    purpleGlow.copy(alpha = 0.22f),
+                                    bgPrimary.copy(alpha = 0.28f),
+                                    Color.Transparent
                                 )
                             )
                         )
