@@ -10,9 +10,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
+import kotlinx.coroutines.withContext
+
 class NovaAppState(context: Context) {
     private val appContext = context.applicationContext
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val historyLock = Any()
+    private val pendingDeletedIds = mutableSetOf<String>()
+    private var clearedBeforeLoad = false
+    private var historyLoaded = false
 
     var themeMode by mutableStateOf(
         ThemeMode.fromStored(
@@ -97,7 +103,25 @@ class NovaAppState(context: Context) {
     init {
         ioScope.launch {
             val loaded = ConversationHistoryStore.load(appContext)
-            conversations = loaded
+            withContext(Dispatchers.Main.immediate) {
+                val merged = synchronized(historyLock) {
+                    historyLoaded = true
+                    if (clearedBeforeLoad) {
+                        conversations
+                    } else {
+                        val existingIds = conversations.mapTo(mutableSetOf()) { it.id }
+                        buildList {
+                            addAll(conversations)
+                            loaded.forEach { rec ->
+                                if (rec.id !in existingIds && rec.id !in pendingDeletedIds) {
+                                    add(rec)
+                                }
+                            }
+                        }
+                    }
+                }
+                conversations = merged
+            }
         }
     }
 
@@ -176,6 +200,9 @@ class NovaAppState(context: Context) {
     }
 
     fun applyUpsertConversation(record: ConversationRecord) {
+        synchronized(historyLock) {
+            pendingDeletedIds.remove(record.id)
+        }
         val updated = buildList {
             add(record)
             conversations.forEach { if (it.id != record.id) add(it) }
@@ -185,12 +212,19 @@ class NovaAppState(context: Context) {
     }
 
     fun applyDeleteConversation(id: String) {
+        synchronized(historyLock) {
+            if (!historyLoaded) pendingDeletedIds.add(id)
+        }
         val updated = conversations.filterNot { it.id == id }
         conversations = updated
         ioScope.launch { ConversationHistoryStore.save(appContext, updated) }
     }
 
     fun applyClearHistory() {
+        synchronized(historyLock) {
+            if (!historyLoaded) clearedBeforeLoad = true
+            pendingDeletedIds.clear()
+        }
         conversations = emptyList()
         ioScope.launch { ConversationHistoryStore.save(appContext, emptyList()) }
     }

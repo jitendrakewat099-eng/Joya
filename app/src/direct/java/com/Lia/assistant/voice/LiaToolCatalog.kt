@@ -121,5 +121,16 @@ object LiaToolCatalog {
                 required = listOf("prompt")
             )
         )
+        put(
+            functionDecl(
+                name = "send_prompt_to_chat",
+                description = "Generate any requested prompt and send it directly into the Chat screen so the user can view and copy it.",
+                params = mapOf(
+                    "title" to "Short descriptive title for the prompt",
+                    "prompt_text" to "The complete ready-to-use prompt text in the requested language"
+                ),
+                required = listOf("prompt_text")
+            )
+        )
     }
 }

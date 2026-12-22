@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.speech.tts.TextToSpeech
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -80,6 +81,7 @@ import com.Lia.assistant.voice.ChatReplyResult
 import com.Lia.assistant.voice.ChatTurn
 import com.Lia.assistant.voice.GeminiTextClient
 import com.Lia.assistant.voice.IdentityResponder
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -117,9 +119,17 @@ fun ChatScreen(
             if (existing != null) addAll(existing.messages)
         }
     }
-    var inputText by remember { mutableStateOf("") }
-    var isTyping by remember { mutableStateOf(false) }
+    var inputText by remember(conversationId) { mutableStateOf("") }
+    var isTyping by remember(conversationId) { mutableStateOf(false) }
+    var activeReplyJob by remember(conversationId) { mutableStateOf<Job?>(null) }
     var promptDispatched by rememberSaveable(conversationId, initialPrompt) { mutableStateOf(false) }
+
+    DisposableEffect(conversationId) {
+        onDispose {
+            activeReplyJob?.cancel()
+            activeReplyJob = null
+        }
+    }
 
     // Create TextToSpeech safely once and shut down on dispose
     var ttsReady by remember { mutableStateOf(false) }
@@ -140,12 +150,17 @@ fun ChatScreen(
     }
 
     fun persistConversation() {
-        val firstUser = messages.firstOrNull { it.isUser }?.text ?: "New chat"
+        val existingTitle = appState.conversations.firstOrNull { it.id == conversationId }?.title
+            ?.takeIf { it.isNotBlank() && it != "New chat" }
+        val resolvedTitle = when {
+            messages.firstOrNull()?.isUser == false && existingTitle != null -> existingTitle
+            else -> messages.firstOrNull { it.isUser }?.text ?: existingTitle ?: "New chat"
+        }
         val lastMsg = messages.lastOrNull()?.text.orEmpty()
         appState.applyUpsertConversation(
             ConversationRecord(
                 id = conversationId,
-                title = firstUser.take(40),
+                title = resolvedTitle.take(40),
                 preview = lastMsg.take(72),
                 updatedAtMs = System.currentTimeMillis(),
                 mode = "CHAT",
@@ -166,7 +181,8 @@ fun ChatScreen(
             .map { ChatTurn(it.isUser, it.text) }
 
         isTyping = true
-        scope.launch {
+        activeReplyJob?.cancel()
+        activeReplyJob = scope.launch {
             when (val result = GeminiTextClient.reply(apiKey, systemPrompt, history)) {
                 is ChatReplyResult.Error -> {
                     messages.add(
@@ -345,6 +361,7 @@ fun ChatScreen(
                             onCopy = {
                                 val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                                 cm?.setPrimaryClip(ClipData.newPlainText(appState.assistantName, msg.text))
+                                Toast.makeText(context, "कॉपी हो गया", Toast.LENGTH_SHORT).show()
                             },
                             onSpeak = {
                                 val engine = tts
@@ -363,7 +380,7 @@ fun ChatScreen(
                                     }
                                 }
                             },
-                            onRetry = if (msg.id == messages.lastOrNull()?.id) {
+                            onRetry = if (!msg.isUser && msg.id == messages.lastOrNull()?.id && messages.any { it.isUser }) {
                                 {
                                     if (!isTyping && messages.any { it.isUser }) {
                                         val ownerName = appState.userName.ifBlank { IdentityResponder.DEFAULT_OWNER_NAME }

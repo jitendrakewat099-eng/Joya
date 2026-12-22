@@ -22,6 +22,10 @@ object ChatPromptBuilder {
                 assistantName = name,
                 userName = owner,
                 isVoice = false
+            ),
+            PersonalityPromptBuilder.buildAssistantOperatingRules(
+                userName = owner,
+                isVoice = false
             )
         ).joinToString("\n\n")
     }

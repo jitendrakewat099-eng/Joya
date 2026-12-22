@@ -28,11 +28,7 @@ class VoiceForegroundService : Service() {
             val intent = Intent(context, VoiceForegroundService::class.java).apply {
                 action = ACTION_START
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
-            }
+            context.startForegroundService(intent)
         }
 
         fun stop(context: Context) {
@@ -58,7 +54,7 @@ class VoiceForegroundService : Service() {
             .ifBlank { AssistantBrand.NAME }
         ensureNotificationChannel(name)
         val notification = buildNotification(name)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             startForeground(
                 NOTIFICATION_ID,
                 notification,

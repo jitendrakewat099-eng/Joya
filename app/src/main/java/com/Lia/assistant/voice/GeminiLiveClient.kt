@@ -20,6 +20,12 @@ class GeminiLiveClient(
         private const val WS_BASE =
             "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
         const val AUDIO_MIME_TYPE = "audio/pcm;rate=16000"
+
+        private val sharedClient: OkHttpClient = OkHttpClient.Builder()
+            .readTimeout(0, TimeUnit.MILLISECONDS)
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .pingInterval(20, TimeUnit.SECONDS)
+            .build()
     }
 
     interface Listener {
@@ -34,11 +40,7 @@ class GeminiLiveClient(
         fun onClosed()
     }
 
-    private val client: OkHttpClient = OkHttpClient.Builder()
-        .readTimeout(0, TimeUnit.MILLISECONDS)
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .pingInterval(20, TimeUnit.SECONDS)
-        .build()
+    private val client: OkHttpClient = sharedClient
 
     private val deduplicator = ToolCallDeduplicator()
 
@@ -89,7 +91,9 @@ class GeminiLiveClient(
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                listener.onClosed()
+                if (!closedByClient) {
+                    listener.onClosed()
+                }
             }
         })
     }

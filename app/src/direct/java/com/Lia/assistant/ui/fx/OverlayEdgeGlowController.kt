@@ -13,10 +13,11 @@ object OverlayEdgeGlowController {
     private var overlayView: View? = null
 
     fun show(context: Context) {
-        if (!Settings.canDrawOverlays(context)) return
+        val appCtx = context.applicationContext
+        if (!Settings.canDrawOverlays(appCtx)) return
         if (overlayView != null) return
-        val wm = context.getSystemService(WindowManager::class.java) ?: return
-        val view = View(context).apply {
+        val wm = appCtx.getSystemService(WindowManager::class.java) ?: return
+        val view = View(appCtx).apply {
             background = GradientDrawable().apply {
                 setColor(Color.TRANSPARENT)
                 setStroke(18, Color.parseColor("#AA8B5CF6"))

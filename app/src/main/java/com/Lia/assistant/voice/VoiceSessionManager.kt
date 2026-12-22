@@ -289,6 +289,26 @@ object VoiceSessionManager {
                 return
             }
 
+            if (name == "send_prompt_to_chat") {
+                val title = args.optString("title").trim().ifBlank { "Generated Prompt" }
+                val promptText = args.optString("prompt_text").trim()
+                val delivered = PromptDeliveryController.deliver(title, promptText)
+                val resultJson = if (delivered != null) {
+                    JSONObject()
+                        .put("result", "sent_to_chat")
+                        .put("status", "Prompt saved and opened in Chat so the user can copy it. Confirm briefly aloud.")
+                } else {
+                    JSONObject().put("error", "prompt_text was empty")
+                }
+                liveClient?.sendToolResponse(id, name, resultJson)
+                latencyTracker.markToolEnd()
+                if (!isPlayingTurn) {
+                    _state.value = NovaOrbState.LISTENING
+                    _statusText.value = "$assistantName is listening..."
+                }
+                return
+            }
+
             scope.launch {
                 val licenseCheck = AccessKeyManager.canUseAssistant(ctx)
                 val resultJson = if (!licenseCheck.allowed) {

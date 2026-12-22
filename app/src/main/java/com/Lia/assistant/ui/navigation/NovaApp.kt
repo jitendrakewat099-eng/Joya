@@ -17,6 +17,8 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.Lia.assistant.data.ChatMessage
+import com.Lia.assistant.data.ConversationRecord
 import com.Lia.assistant.data.NovaAppState
 import com.Lia.assistant.forge.ForgeController
 import com.Lia.assistant.ui.screens.actions.QuickActionsScreen
@@ -36,6 +38,7 @@ import com.Lia.assistant.ui.screens.settings.ProfileScreen
 import com.Lia.assistant.ui.screens.settings.SettingsScreen
 import com.Lia.assistant.ui.screens.voice.VoiceScreen
 import com.Lia.assistant.ui.theme.LocalBottomBarInset
+import com.Lia.assistant.voice.PromptDeliveryController
 import com.Lia.assistant.voice.VoiceSessionManager
 
 object LiaRoutes {
@@ -67,6 +70,7 @@ fun NovaApp(appState: NovaAppState) {
     val orbState by VoiceSessionManager.state.collectAsStateWithLifecycle()
     val amplitude by VoiceSessionManager.amplitude.collectAsStateWithLifecycle()
     val pendingOpenForge by ForgeController.pendingOpen.collectAsStateWithLifecycle()
+    val pendingPrompt by PromptDeliveryController.pending.collectAsStateWithLifecycle()
 
     val showBottomBar = currentRoute in setOf(
         LiaRoutes.HOME,
@@ -82,6 +86,37 @@ fun NovaApp(appState: NovaAppState) {
             navController.navigate(LiaRoutes.FORGE) {
                 launchSingleTop = true
             }
+        }
+    }
+
+    // Consume generated prompts sent from Voice mode directly into Chat
+    LaunchedEffect(pendingPrompt) {
+        val delivered = pendingPrompt ?: return@LaunchedEffect
+        val now = System.currentTimeMillis()
+        appState.applyUpsertConversation(
+            ConversationRecord(
+                id = delivered.conversationId,
+                title = delivered.title.take(40),
+                preview = delivered.promptText.take(72),
+                updatedAtMs = now,
+                mode = "CHAT",
+                messages = listOf(
+                    ChatMessage(
+                        text = "Prompt तैयार है (${delivered.title}):",
+                        isUser = false,
+                        timestampMs = now
+                    ),
+                    ChatMessage(
+                        text = delivered.promptText,
+                        isUser = false,
+                        timestampMs = now + 1
+                    )
+                )
+            )
+        )
+        PromptDeliveryController.consume()
+        navController.navigate("chat?id=${delivered.conversationId}") {
+            launchSingleTop = true
         }
     }
 

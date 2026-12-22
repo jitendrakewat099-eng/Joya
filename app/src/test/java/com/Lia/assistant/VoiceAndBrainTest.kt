@@ -8,11 +8,14 @@ import com.Lia.assistant.data.Personality
 import com.Lia.assistant.data.PersonalityRepository
 import com.Lia.assistant.data.VoiceOption
 import com.Lia.assistant.voice.ChatPromptBuilder
+import com.Lia.assistant.voice.ChatTurn
 import com.Lia.assistant.voice.ConversationMemory
 import com.Lia.assistant.voice.EchoGuardEngine
+import com.Lia.assistant.voice.GeminiTextClient
 import com.Lia.assistant.voice.IdentityResponder
 import com.Lia.assistant.voice.LanguageDetector
 import com.Lia.assistant.voice.PersonalityPromptBuilder
+import com.Lia.assistant.voice.PromptDeliveryController
 import com.Lia.assistant.voice.ToolCallDeduplicator
 import com.Lia.assistant.voice.VoiceLatencyTracker
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -261,5 +264,73 @@ class VoiceAndBrainTest {
         assertEquals("Leda", VoiceOption.toGeminiVoice(null))
         assertEquals("Leda", VoiceOption.toGeminiVoice(""))
         assertEquals("Aoede", VoiceOption.toGeminiVoice("Aoede"))
+    }
+
+    @Test
+    fun operatingRulesAndPromptDelivery_matchRequirements() {
+        val voicePrompt = PersonalityPromptBuilder.build(
+            personality = Personality.NORMAL,
+            language = LanguagePreference.AUTO,
+            assistantName = "Joya",
+            userName = "Jitendra"
+        )
+        assertTrue(voicePrompt.contains("spell it"))
+        assertTrue(voicePrompt.contains("exact spoken words"))
+        assertTrue(voicePrompt.contains("never auto-reply to money", ignoreCase = true))
+        assertTrue(voicePrompt.contains("Halt immediately on \"stop\""))
+        assertTrue(voicePrompt.contains("never read a password aloud"))
+        assertTrue(voicePrompt.contains("Hello, I am an AI assistant speaking for Jitendra. He cannot talk right now. Please tell me your message, and I will pass it on to Jitendra."))
+        assertTrue(voicePrompt.contains("never tell Jitendra to tap or press the screen"))
+        assertTrue(voicePrompt.contains("send_prompt_to_chat"))
+        assertTrue(voicePrompt.contains("serious harm"))
+
+        val chatPrompt = ChatPromptBuilder.build(
+            personality = Personality.NORMAL,
+            language = LanguagePreference.AUTO,
+            assistantName = "Joya",
+            userName = "Jitendra"
+        )
+        assertTrue(chatPrompt.contains("write the complete ready-to-copy prompt directly in Chat"))
+        assertTrue(chatPrompt.contains("serious harm"))
+        assertFalse(chatPrompt.contains("call send_prompt_to_chat"))
+
+        PromptDeliveryController.consume()
+        assertNull(PromptDeliveryController.deliver("Title", "   "))
+        assertNull(PromptDeliveryController.pending.value)
+
+        val delivered = PromptDeliveryController.deliver("  ", "Write a cafe website prompt")
+        assertNotNull(delivered)
+        assertEquals("Generated Prompt", delivered!!.title)
+        assertEquals("Write a cafe website prompt", delivered.promptText)
+        assertEquals(delivered, PromptDeliveryController.pending.value)
+
+        PromptDeliveryController.consume()
+        assertNull(PromptDeliveryController.pending.value)
+    }
+
+    @Test
+    fun geminiTextClient_normalizeContentsEnsuresUserFirstAndAlternation() {
+        val normalized = GeminiTextClient.normalizeContents(
+            listOf(
+                ChatTurn(isUser = false, text = "Prompt तैयार है:"),
+                ChatTurn(isUser = false, text = "Create a photo prompt."),
+                ChatTurn(isUser = true, text = "   "),
+                ChatTurn(isUser = true, text = "Make it shorter"),
+                ChatTurn(isUser = false, text = "Short prompt"),
+                ChatTurn(isUser = false, text = "Extra line")
+            )
+        )
+        assertEquals(2, normalized.length())
+        val first = normalized.getJSONObject(0)
+        assertEquals("user", first.getString("role"))
+        val firstText = first.getJSONArray("parts").getJSONObject(0).getString("text")
+        assertTrue(firstText.contains("Create a photo prompt."))
+        assertTrue(firstText.contains("Make it shorter"))
+
+        val second = normalized.getJSONObject(1)
+        assertEquals("model", second.getString("role"))
+        val secondText = second.getJSONArray("parts").getJSONObject(0).getString("text")
+        assertTrue(secondText.contains("Short prompt"))
+        assertTrue(secondText.contains("Extra line"))
     }
 }

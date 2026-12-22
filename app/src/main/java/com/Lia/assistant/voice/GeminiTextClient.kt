@@ -110,18 +110,9 @@ object GeminiTextClient {
             return@withContext ChatReplyResult.Error(err.message ?: "Couldn't reach Gemini.")
         }
 
-        val contents = JSONArray()
-        history.forEach { turn ->
-            if (turn.text.isNotBlank()) {
-                contents.put(
-                    JSONObject()
-                        .put("role", if (turn.isUser) "user" else "model")
-                        .put(
-                            "parts",
-                            JSONArray().put(JSONObject().put("text", turn.text))
-                        )
-                )
-            }
+        val contents = normalizeContents(history)
+        if (contents.length() == 0) {
+            return@withContext ChatReplyResult.Error("Type a message first.")
         }
 
         val payload = JSONObject()
@@ -177,6 +168,48 @@ object GeminiTextClient {
             if (t.isNotEmpty()) sb.append(t)
         }
         return sb.toString().takeIf { it.isNotBlank() }
+    }
+
+    internal fun normalizeContents(history: List<ChatTurn>): JSONArray {
+        val merged = mutableListOf<Pair<String, StringBuilder>>()
+        val leadingModel = StringBuilder()
+        var seenUser = false
+        for (turn in history) {
+            val clean = turn.text.trim()
+            if (clean.isEmpty()) continue
+            if (!seenUser && !turn.isUser) {
+                if (leadingModel.isNotEmpty()) leadingModel.append("\n\n")
+                leadingModel.append(clean)
+                continue
+            }
+            seenUser = true
+            val role = if (turn.isUser) "user" else "model"
+            if (merged.isEmpty()) {
+                val sb = StringBuilder()
+                if (leadingModel.isNotEmpty()) {
+                    sb.append("Context saved in chat:\n").append(leadingModel).append("\n\n")
+                    leadingModel.clear()
+                }
+                sb.append(clean)
+                merged.add(role to sb)
+            } else if (merged.last().first == role) {
+                merged.last().second.append("\n\n").append(clean)
+            } else {
+                merged.add(role to StringBuilder(clean))
+            }
+        }
+        if (merged.isEmpty() && leadingModel.isNotEmpty()) {
+            merged.add("user" to StringBuilder("Context saved in chat:\n").append(leadingModel))
+        }
+        return JSONArray().apply {
+            merged.forEach { (role, text) ->
+                put(
+                    JSONObject()
+                        .put("role", role)
+                        .put("parts", JSONArray().put(JSONObject().put("text", text.toString())))
+                )
+            }
+        }
     }
 
     internal fun parseApiErrorReason(rawJson: String): String {

@@ -36,6 +36,7 @@ import com.Lia.assistant.ui.theme.LocalNovaColors
 import com.Lia.assistant.ui.theme.NovaSpacing
 import com.Lia.assistant.ui.theme.nightSky
 import com.Lia.assistant.voice.VoiceSessionManager
+import java.util.Locale
 
 @Composable
 fun PrivacyScreen(assistantName: String, onBack: () -> Unit) {
@@ -151,7 +152,7 @@ fun DebugScreen(onBack: () -> Unit) {
             DebugMetricRow("Detected Language", detectedLang.name)
             DebugMetricRow("VAD Active", if (vad) "Speaking" else "Silent")
             DebugMetricRow("Mic State", if (muted) "Muted" else "Open")
-            DebugMetricRow("Amplitude", String.format("%.3f", amplitude))
+            DebugMetricRow("Amplitude", String.format(Locale.US, "%.3f", amplitude))
             DebugMetricRow("Reconnects", reconnects.toString())
             if (!lastError.isNullOrBlank()) {
                 Spacer(Modifier.height(NovaSpacing.xs))
