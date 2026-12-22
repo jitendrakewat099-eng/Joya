@@ -85,12 +85,21 @@ import kotlinx.coroutines.launch
 import java.util.Locale
 import java.util.UUID
 
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
+import androidx.compose.runtime.saveable.rememberSaveable
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ChatScreen(
     appState: NovaAppState,
     onBack: () -> Unit,
     onOpenForge: () -> Unit,
-    initialConversationId: String? = null
+    initialConversationId: String? = null,
+    initialPrompt: String? = null,
+    initialMode: String? = null
 ) {
     val context = LocalContext.current
     val colors = LocalNovaColors.current
@@ -110,21 +119,22 @@ fun ChatScreen(
     }
     var inputText by remember { mutableStateOf("") }
     var isTyping by remember { mutableStateOf(false) }
+    var promptDispatched by rememberSaveable(conversationId, initialPrompt) { mutableStateOf(false) }
 
-    // Create TextToSpeech once and shut down on dispose
+    // Create TextToSpeech safely once and shut down on dispose
     var ttsReady by remember { mutableStateOf(false) }
     val tts = remember(context) {
-        var instance: TextToSpeech? = null
-        instance = TextToSpeech(context.applicationContext) { status ->
-            ttsReady = status == TextToSpeech.SUCCESS
-        }
-        instance
+        runCatching {
+            TextToSpeech(context.applicationContext) { status ->
+                ttsReady = status == TextToSpeech.SUCCESS
+            }
+        }.getOrNull()
     }
     DisposableEffect(tts) {
         onDispose {
             runCatching {
-                tts.stop()
-                tts.shutdown()
+                tts?.stop()
+                tts?.shutdown()
             }
         }
     }
@@ -144,40 +154,7 @@ fun ChatScreen(
         )
     }
 
-    fun sendText(raw: String) {
-        val text = raw.trim()
-        if (text.isEmpty() || isTyping) return
-        inputText = ""
-        messages.add(ChatMessage(text = text, isUser = true))
-        persistConversation()
-
-        val ownerName = appState.userName.ifBlank { IdentityResponder.DEFAULT_OWNER_NAME }
-        val localIdentityReply = IdentityResponder.matchLocalReply(text, ownerName)
-        if (localIdentityReply != null) {
-            messages.add(ChatMessage(text = localIdentityReply, isUser = false))
-            persistConversation()
-            return
-        }
-
-        val forgePrompt = ForgeIntent.extract(text)
-        if (forgePrompt != null) {
-            val startResult = ForgeController.start(context, forgePrompt, isEdit = false)
-            messages.add(
-                ChatMessage(
-                    text = if (startResult == com.Lia.assistant.forge.ForgeStartResult.Started) {
-                        "Opening the Forge to build your website..."
-                    } else startResult.spokenSummary(),
-                    isUser = false,
-                    isForgeLaunch = startResult == com.Lia.assistant.forge.ForgeStartResult.Started
-                )
-            )
-            persistConversation()
-            if (startResult == com.Lia.assistant.forge.ForgeStartResult.Started) {
-                onOpenForge()
-            }
-            return
-        }
-
+    fun requestReply(ownerName: String) {
         val apiKey = ApiKeyStore.getKey(context)
         val systemPrompt = ChatPromptBuilder.build(
             personality = appState.personality,
@@ -230,11 +207,58 @@ fun ChatScreen(
         }
     }
 
+    fun sendText(raw: String) {
+        val text = raw.trim()
+        if (text.isEmpty() || isTyping) return
+        inputText = ""
+        messages.add(ChatMessage(text = text, isUser = true))
+        persistConversation()
+
+        val ownerName = appState.userName.ifBlank { IdentityResponder.DEFAULT_OWNER_NAME }
+        val localIdentityReply = IdentityResponder.matchLocalReply(text, ownerName)
+        if (localIdentityReply != null) {
+            messages.add(ChatMessage(text = localIdentityReply, isUser = false))
+            persistConversation()
+            return
+        }
+
+        val forgePrompt = ForgeIntent.extract(text)
+        if (forgePrompt != null) {
+            val startResult = ForgeController.start(context, forgePrompt, isEdit = false)
+            messages.add(
+                ChatMessage(
+                    text = if (startResult == com.Lia.assistant.forge.ForgeStartResult.Started) {
+                        "Opening the Forge to build your website..."
+                    } else startResult.spokenSummary(),
+                    isUser = false,
+                    isForgeLaunch = startResult == com.Lia.assistant.forge.ForgeStartResult.Started
+                )
+            )
+            persistConversation()
+            if (startResult == com.Lia.assistant.forge.ForgeStartResult.Started) {
+                onOpenForge()
+            }
+            return
+        }
+
+        requestReply(ownerName)
+    }
+
+    LaunchedEffect(initialPrompt, promptDispatched) {
+        val pending = initialPrompt?.trim()
+        if (!pending.isNullOrEmpty() && !promptDispatched) {
+            promptDispatched = true
+            sendText(pending)
+        }
+    }
+
     LaunchedEffect(messages.size, messages.lastOrNull()?.text?.length) {
         if (messages.isNotEmpty()) {
             listState.animateScrollToItem(messages.lastIndex)
         }
     }
+
+    val isWriteMode = initialMode.equals("write", ignoreCase = true)
 
     Column(
         modifier = Modifier
@@ -245,8 +269,12 @@ fun ChatScreen(
             .padding(bottom = bottomBarInset)
     ) {
         NovaTopBar(
-            title = appState.assistantName,
-            subtitle = if (isTyping) "Typing..." else "Here to help",
+            title = if (isWriteMode) "Write with ${appState.assistantName}" else appState.assistantName,
+            subtitle = when {
+                isTyping -> "Typing..."
+                isWriteMode -> "Notes, code, emails & shayari"
+                else -> "Here to help"
+            },
             onBack = onBack,
             leadingContent = {
                 LiaOrb3D(
@@ -261,12 +289,46 @@ fun ChatScreen(
 
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             if (messages.isEmpty()) {
-                NovaEmptyState(
-                    icon = Icons.Default.AutoAwesome,
-                    title = "Say hello to ${appState.assistantName}",
-                    subtitle = "Type in Hindi, Hinglish, or English — or ask me to build a website.",
-                    modifier = Modifier.align(Alignment.Center)
-                )
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(horizontal = NovaSpacing.lg),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    NovaEmptyState(
+                        icon = Icons.Default.AutoAwesome,
+                        title = if (isWriteMode) "Notes, code & content" else "Say hello to ${appState.assistantName}",
+                        subtitle = if (isWriteMode) {
+                            "Choose a starter below or tell me what you want to write."
+                        } else {
+                            "हिंदी, Hinglish या English में पूछें — मैं आपकी दोस्त हूँ।"
+                        }
+                    )
+                    if (isWriteMode) {
+                        Spacer(Modifier.height(NovaSpacing.md))
+                        val starters = listOf(
+                            "नोट्स लिखो" to "आज के लिए छोटा स्टडी प्लान और नोट्स बना दो।",
+                            "कोड लिखो" to "Python में एक आसान कैलकुलेटर का कोड लिखो और सरल हिंदी में समझाओ।",
+                            "ईमेल लिखो" to "ऑफ़िस में एक दिन की छुट्टी के लिए छोटा और साफ़ ईमेल लिख दो।",
+                            "शायरी" to "दोस्ती पर एक प्यारी सी छोटी हिंदी शायरी सुनाओ।"
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(NovaSpacing.sm),
+                            verticalArrangement = Arrangement.spacedBy(NovaSpacing.sm)
+                        ) {
+                            starters.forEach { (label, prompt) ->
+                                AssistChip(
+                                    onClick = { sendText(prompt) },
+                                    label = { Text(label, color = colors.textPrimary) },
+                                    colors = AssistChipDefaults.assistChipColors(
+                                        containerColor = colors.surfaceRaised
+                                    ),
+                                    border = BorderStroke(1.dp, colors.surfaceBorder)
+                                )
+                            }
+                        }
+                    }
+                }
             } else {
                 LazyColumn(
                     state = listState,
@@ -285,25 +347,33 @@ fun ChatScreen(
                                 cm?.setPrimaryClip(ClipData.newPlainText(appState.assistantName, msg.text))
                             },
                             onSpeak = {
-                                if (ttsReady) {
+                                val engine = tts
+                                if (ttsReady && engine != null) {
                                     runCatching {
                                         val hasDevanagari = msg.text.any { it in '\u0900'..'\u097F' }
                                         if (hasDevanagari || appState.language == LanguagePreference.HINDI) {
                                             val hindiLocale = Locale.forLanguageTag("hi-IN")
-                                            val status = tts.isLanguageAvailable(hindiLocale)
+                                            val status = engine.isLanguageAvailable(hindiLocale)
                                             if (status >= TextToSpeech.LANG_AVAILABLE) {
-                                                tts.language = hindiLocale
+                                                engine.language = hindiLocale
                                             }
                                         }
-                                        tts.setSpeechRate(appState.speechSpeed.coerceIn(0.6f, 1.6f))
-                                        tts.speak(msg.text, TextToSpeech.QUEUE_FLUSH, null, msg.id)
+                                        engine.setSpeechRate(appState.speechSpeed.coerceIn(0.6f, 1.6f))
+                                        engine.speak(msg.text, TextToSpeech.QUEUE_FLUSH, null, msg.id)
                                     }
                                 }
                             },
-                            onRetry = {
-                                val prevUser = messages.lastOrNull { it.isUser }?.text
-                                if (!prevUser.isNullOrBlank()) sendText(prevUser)
-                            },
+                            onRetry = if (msg.id == messages.lastOrNull()?.id) {
+                                {
+                                    if (!isTyping && messages.any { it.isUser }) {
+                                        val ownerName = appState.userName.ifBlank { IdentityResponder.DEFAULT_OWNER_NAME }
+                                        while (messages.isNotEmpty() && !messages.last().isUser) {
+                                            messages.removeAt(messages.lastIndex)
+                                        }
+                                        requestReply(ownerName)
+                                    }
+                                }
+                            } else null,
                             onOpenForge = onOpenForge
                         )
                     }

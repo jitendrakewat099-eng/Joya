@@ -73,10 +73,22 @@ fun LiaBottomNavigation(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(66.dp)
-                .depthSurface(pillShape, elevation = 12.dp)
+                .depthSurface(pillShape, elevation = 14.dp)
                 .clip(pillShape)
-                .background(colors.surface.copy(alpha = 0.90f))
-                .border(BorderStroke(1.dp, colors.surfaceBorder), pillShape)
+                .background(colors.surface.copy(alpha = 0.94f))
+                .border(
+                    BorderStroke(
+                        1.dp,
+                        androidx.compose.ui.graphics.Brush.horizontalGradient(
+                            listOf(
+                                colors.accent.copy(alpha = 0.45f),
+                                colors.surfaceBorder,
+                                colors.accentSecondary.copy(alpha = 0.40f)
+                            )
+                        )
+                    ),
+                    pillShape
+                )
                 .padding(horizontal = NovaSpacing.sm),
             horizontalArrangement = Arrangement.SpaceAround,
             verticalAlignment = Alignment.CenterVertically
@@ -116,15 +128,23 @@ fun LiaBottomNavigation(
             )
         }
 
-        // Raised center Talk orb docked into the floating bar
+        // Raised center glowing orb docked into the floating bar
         Box(
             modifier = Modifier
                 .offset(y = (-14).dp)
                 .size(68.dp)
-                .depthSurface(CircleShape, elevation = 14.dp)
+                .depthSurface(CircleShape, elevation = 16.dp)
                 .clip(CircleShape)
                 .background(colors.background)
-                .border(BorderStroke(1.5.dp, colors.accent.copy(alpha = 0.65f)), CircleShape)
+                .border(
+                    BorderStroke(
+                        2.dp,
+                        androidx.compose.ui.graphics.Brush.linearGradient(
+                            listOf(colors.accentSecondary, colors.accent)
+                        )
+                    ),
+                    CircleShape
+                )
                 .clickable(role = Role.Button, onClick = onOpenVoice)
                 .testTag("nav_talk_orb"),
             contentAlignment = Alignment.Center
@@ -150,7 +170,7 @@ private fun NavTabItem(
     onClick: () -> Unit
 ) {
     val colors = LocalNovaColors.current
-    val tint = if (selected) colors.accent else colors.textTertiary
+    val tint = if (selected) colors.accentSecondary else colors.textTertiary
     Column(
         modifier = Modifier
             .defaultMinSize(minWidth = 52.dp, minHeight = 48.dp)
@@ -171,6 +191,15 @@ private fun NavTabItem(
             text = label,
             style = MaterialTheme.typography.bodySmall,
             color = tint
+        )
+        Spacer(Modifier.height(2.dp))
+        Box(
+            modifier = Modifier
+                .size(width = 16.dp, height = 2.5.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(
+                    if (selected) colors.accentSecondary else androidx.compose.ui.graphics.Color.Transparent
+                )
         )
     }
 }

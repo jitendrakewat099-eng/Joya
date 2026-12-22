@@ -89,7 +89,7 @@ fun Modifier.nightSky(
                 colors = listOf(colors.backgroundGradientTop, colors.background)
             )
         )
-        // Soft ambient light field
+        // Soft ambient purple-pink light field
         val glowCenter = Offset(
             x = size.width * 0.5f + tiltX * 18.dp.toPx(),
             y = size.height * 0.34f + tiltY * 14.dp.toPx()
@@ -97,15 +97,33 @@ fun Modifier.nightSky(
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
-                    effectiveTint.copy(alpha = if (colors.isDark) 0.18f else 0.10f),
+                    effectiveTint.copy(alpha = if (colors.isDark) 0.24f else 0.10f),
                     Color.Transparent
                 ),
                 center = glowCenter,
-                radius = size.width * 0.82f
+                radius = size.width * 0.88f
             ),
-            radius = size.width * 0.82f,
+            radius = size.width * 0.88f,
             center = glowCenter
         )
+        if (colors.isDark) {
+            val pinkCenter = Offset(
+                x = size.width * 0.18f + tiltX * 10.dp.toPx(),
+                y = size.height * 0.52f + tiltY * 8.dp.toPx()
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        colors.accentSecondary.copy(alpha = 0.12f),
+                        Color.Transparent
+                    ),
+                    center = pinkCenter,
+                    radius = size.width * 0.72f
+                ),
+                radius = size.width * 0.72f,
+                center = pinkCenter
+            )
+        }
         // Sparse star field with subtle tilt parallax
         val starColor = if (colors.isDark) colors.textPrimary else colors.accent
         NightStars.forEachIndexed { idx, star ->

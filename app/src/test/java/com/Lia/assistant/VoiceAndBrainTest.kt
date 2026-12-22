@@ -211,6 +211,10 @@ class VoiceAndBrainTest {
         assertNotNull(honesty)
         assertTrue(honesty!!.contains("Gemini"))
         assertTrue(honesty.contains("जितेंद्र"))
+
+        val voiceLock = IdentityResponder.matchLocalReply("क्या तुम सिर्फ मेरी आवाज़ पहचानती हो?")
+        assertNotNull(voiceLock)
+        assertTrue(voiceLock!!.contains("वॉइस-लॉक"))
     }
 
     @Test
@@ -234,6 +238,12 @@ class VoiceAndBrainTest {
         assertTrue(voicePrompt.contains("completely silent if the user says nothing"))
         assertTrue(voicePrompt.contains("Never claim to be human"))
         assertTrue(voicePrompt.contains("safety and health"))
+        assertTrue(voicePrompt.contains("NOT a romantic partner"))
+        assertTrue(voicePrompt.contains("passwords, OTPs"))
+        assertTrue(voicePrompt.contains("real-life relationships"))
+        assertTrue(voicePrompt.contains("Coding partner"))
+        assertTrue(voicePrompt.contains("Songs & shayari"))
+        assertTrue(voicePrompt.contains("voiceprints"))
 
         val chatPrompt = ChatPromptBuilder.build(
             personality = Personality.NORMAL,
@@ -245,6 +255,7 @@ class VoiceAndBrainTest {
         assertTrue(chatPrompt.contains("अरे वाह"))
         assertTrue(chatPrompt.contains("मुझे जितेंद्र ने बनाया है"))
         assertTrue(chatPrompt.contains("Never claim to be human"))
+        assertTrue(chatPrompt.contains("adult/dirty content"))
         assertFalse(chatPrompt.contains("Voice delivery:"))
 
         assertEquals("Leda", VoiceOption.toGeminiVoice(null))

@@ -1,5 +1,6 @@
 package com.Lia.assistant.ui.navigation
 
+import android.net.Uri
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -24,6 +25,7 @@ import com.Lia.assistant.ui.screens.forge.ForgeScreen
 import com.Lia.assistant.ui.screens.history.HistoryScreen
 import com.Lia.assistant.ui.screens.home.HomeScreen
 import com.Lia.assistant.ui.screens.onboarding.OnboardingScreen
+import com.Lia.assistant.ui.screens.sketch.SketchScreen
 import com.Lia.assistant.ui.screens.settings.AboutScreen
 import com.Lia.assistant.ui.screens.settings.DebugScreen
 import com.Lia.assistant.ui.screens.settings.OrbStyleScreen
@@ -40,7 +42,7 @@ object LiaRoutes {
     const val ONBOARDING = "onboarding"
     const val HOME = "home"
     const val CHAT = "chat"
-    const val CHAT_WITH_ID = "chat?id={id}"
+    const val CHAT_WITH_ID = "chat?id={id}&prompt={prompt}&mode={mode}"
     const val HISTORY = "history"
     const val SETTINGS = "settings"
     const val VOICE = "voice"
@@ -53,6 +55,7 @@ object LiaRoutes {
     const val ABOUT = "about"
     const val DEBUG = "debug"
     const val FORGE = "forge"
+    const val SKETCH = "sketch"
 }
 
 @Composable
@@ -107,26 +110,54 @@ fun NovaApp(appState: NovaAppState) {
                     HomeScreen(
                         appState = appState,
                         onOpenVoice = { navController.navigate(LiaRoutes.VOICE) { launchSingleTop = true } },
-                        onOpenChat = { navController.navigate(LiaRoutes.CHAT) { launchSingleTop = true } },
+                        onOpenChat = { prompt ->
+                            if (prompt.isNullOrBlank()) {
+                                navController.navigate(LiaRoutes.CHAT) { launchSingleTop = true }
+                            } else {
+                                val encoded = Uri.encode(prompt)
+                                navController.navigate("chat?prompt=$encoded")
+                            }
+                        },
+                        onOpenWrite = {
+                            navController.navigate("chat?mode=write")
+                        },
+                        onOpenSketch = { navController.navigate(LiaRoutes.SKETCH) { launchSingleTop = true } },
                         onOpenProfile = { navController.navigate(LiaRoutes.PROFILE) },
-                        onOpenQuickActions = { navController.navigate(LiaRoutes.QUICK_ACTIONS) },
-                        onOpenForge = { navController.navigate(LiaRoutes.FORGE) { launchSingleTop = true } }
+                        onOpenQuickActions = { navController.navigate(LiaRoutes.QUICK_ACTIONS) }
                     )
+                }
+
+                composable(LiaRoutes.SKETCH) {
+                    SketchScreen(onBack = { navController.popBackStack() })
                 }
 
                 composable(
                     route = LiaRoutes.CHAT_WITH_ID,
-                    arguments = listOf(navArgument("id") {
-                        type = NavType.StringType
-                        nullable = true
-                        defaultValue = null
-                    })
+                    arguments = listOf(
+                        navArgument("id") {
+                            type = NavType.StringType
+                            nullable = true
+                            defaultValue = null
+                        },
+                        navArgument("prompt") {
+                            type = NavType.StringType
+                            nullable = true
+                            defaultValue = null
+                        },
+                        navArgument("mode") {
+                            type = NavType.StringType
+                            nullable = true
+                            defaultValue = null
+                        }
+                    )
                 ) { entry ->
                     ChatScreen(
                         appState = appState,
                         onBack = { navController.popBackStack() },
                         onOpenForge = { navController.navigate(LiaRoutes.FORGE) { launchSingleTop = true } },
-                        initialConversationId = entry.arguments?.getString("id")
+                        initialConversationId = entry.arguments?.getString("id"),
+                        initialPrompt = entry.arguments?.getString("prompt"),
+                        initialMode = entry.arguments?.getString("mode")
                     )
                 }
 

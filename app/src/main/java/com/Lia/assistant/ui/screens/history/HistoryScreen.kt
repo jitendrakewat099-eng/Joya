@@ -21,10 +21,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -63,6 +65,7 @@ fun HistoryScreen(
     val reducedMotion = LocalNovaReducedMotion.current
     val bottomBarInset = LocalBottomBarInset.current
     var query by remember { mutableStateOf("") }
+    var showClearConfirm by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val formatter = remember { SimpleDateFormat("MMM d · h:mm a", Locale.getDefault()) }
 
@@ -86,7 +89,7 @@ fun HistoryScreen(
             subtitle = "${appState.conversations.size} conversations",
             actions = {
                 if (appState.conversations.isNotEmpty()) {
-                    IconButton(onClick = { appState.applyClearHistory() }) {
+                    IconButton(onClick = { showClearConfirm = true }) {
                         Icon(
                             imageVector = Icons.Default.DeleteSweep,
                             contentDescription = "Clear all history",
@@ -209,5 +212,34 @@ fun HistoryScreen(
                 }
             }
         }
+    }
+
+    if (showClearConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearConfirm = false },
+            containerColor = colors.surfaceRaised,
+            title = { Text("सारी चैट हटाएँ?", color = colors.textPrimary) },
+            text = {
+                Text(
+                    text = "इससे आपकी सभी पुरानी बातचीत हट जाएँगी। इसे वापस नहीं लाया जा सकता।",
+                    color = colors.textSecondary
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        appState.applyClearHistory()
+                        showClearConfirm = false
+                    }
+                ) {
+                    Text("हटाएँ", color = colors.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearConfirm = false }) {
+                    Text("रद्द करें", color = colors.textSecondary)
+                }
+            }
+        )
     }
 }

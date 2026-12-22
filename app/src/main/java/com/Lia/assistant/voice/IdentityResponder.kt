@@ -78,11 +78,25 @@ object IdentityResponder {
         "are you real"
     )
 
+    private val voiceLockPatterns = listOf(
+        "सिर्फ मेरी आवाज़",
+        "केवल मेरी आवाज़",
+        "मेरी आवाज़ पहचान",
+        "only my voice",
+        "voice recognition",
+        "voice lock",
+        "voiceprint",
+        "meri aawaz pehchan",
+        "sirf meri awaz"
+    )
+
     fun matchLocalReply(
         input: String,
         ownerName: String = DEFAULT_OWNER_NAME
     ): String? {
-        return creatorReply(input, ownerName) ?: modelDisclosureReply(input, ownerName)
+        return creatorReply(input, ownerName)
+            ?: modelDisclosureReply(input, ownerName)
+            ?: voiceLockReply(input, ownerName)
     }
 
     fun creatorReply(
@@ -107,6 +121,18 @@ object IdentityResponder {
         if (!matched) return null
         val owner = hindiDisplayName(ownerName, DEFAULT_OWNER_NAME, "जितेंद्र")
         return "मैं एक AI असिस्टेंट हूँ (Google की Gemini API पर चलती हूँ), और यह ऐप $owner ने बनाया है।"
+    }
+
+    fun voiceLockReply(
+        input: String,
+        ownerName: String = DEFAULT_OWNER_NAME
+    ): String? {
+        val normalized = normalize(input)
+        if (normalized.isEmpty()) return null
+        val matched = voiceLockPatterns.any { normalized.contains(it) }
+        if (!matched) return null
+        val owner = hindiDisplayName(ownerName, DEFAULT_OWNER_NAME, "जितेंद्र")
+        return "साफ़ बता दूँ: अभी इस ऐप में केवल $owner की आवाज़ पहचानने वाला वॉइस-लॉक फ़ीचर नहीं है, लेकिन मैं किसी भी निजी या जोखिम वाले काम से पहले हमेशा पूछूँगी।"
     }
 
     internal fun hindiDisplayName(

@@ -49,6 +49,9 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.Lia.assistant.data.ApiKeyStore
 import com.Lia.assistant.data.NovaAppState
@@ -84,13 +87,28 @@ fun VoiceScreen(
     val lastAssistant by VoiceSessionManager.lastAssistantTranscript.collectAsStateWithLifecycle()
     val lastError by VoiceSessionManager.lastError.collectAsStateWithLifecycle()
 
+    val lifecycleOwner = LocalLifecycleOwner.current
     var hasMicPermission by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
                 PackageManager.PERMISSION_GRANTED
         )
     }
-    val hasApiKey = remember(context) { ApiKeyStore.hasKey(context) }
+    var hasApiKey by remember { mutableStateOf(ApiKeyStore.hasKey(context)) }
+
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasApiKey = ApiKeyStore.hasKey(context)
+                hasMicPermission = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.RECORD_AUDIO
+                ) == PackageManager.PERMISSION_GRANTED
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -104,7 +122,7 @@ fun VoiceScreen(
         }
     }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(hasApiKey, hasMicPermission) {
         if (!hasApiKey) return@LaunchedEffect
         if (hasMicPermission) {
             // Starts the foreground service; intentionally does NOT stop on dispose
