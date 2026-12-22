@@ -20,6 +20,26 @@ class LiveAudioIO(
         const val MIC_SAMPLE_RATE = 16_000
         const val PLAYBACK_SAMPLE_RATE = 24_000
         const val MIC_CHUNK_BYTES = 2048
+        const val SPEECH_CLARITY_GAIN = 1.22f
+
+        /**
+         * Applies gentle gain with soft clamping so spoken output sounds louder and clearer without clipping.
+         */
+        fun applySpeechClarityGain(pcm16LittleEndian: ByteArray, gain: Float = SPEECH_CLARITY_GAIN): ByteArray {
+            if (pcm16LittleEndian.size < 2 || gain <= 1.0f) return pcm16LittleEndian
+            val out = pcm16LittleEndian.copyOf()
+            var i = 0
+            while (i + 1 < out.size) {
+                val low = out[i].toInt() and 0xFF
+                val high = out[i + 1].toInt()
+                val sample = (high shl 8) or low
+                val boosted = (sample * gain).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                out[i] = (boosted and 0xFF).toByte()
+                out[i + 1] = ((boosted shr 8) and 0xFF).toByte()
+                i += 2
+            }
+            return out
+        }
 
         fun rms(pcm16LittleEndian: ByteArray, length: Int = pcm16LittleEndian.size): Float {
             val sampleCount = length / 2
@@ -154,7 +174,7 @@ class LiveAudioIO(
                         .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                         .build()
                 )
-                .setBufferSizeInBytes(minBuf * 4)
+                .setBufferSizeInBytes(minBuf * 2)
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build()
         }.getOrNull() ?: return null
@@ -166,14 +186,15 @@ class LiveAudioIO(
 
     fun playChunk(bytes: ByteArray): Float {
         if (bytes.isEmpty()) return 0f
+        val boosted = applySpeechClarityGain(bytes)
         synchronized(trackLock) {
             val track = ensureAudioTrackLocked() ?: return 0f
             if (track.playState != AudioTrack.PLAYSTATE_PLAYING) {
                 runCatching { track.play() }
             }
-            runCatching { track.write(bytes, 0, bytes.size, AudioTrack.WRITE_BLOCKING) }
+            runCatching { track.write(boosted, 0, boosted.size, AudioTrack.WRITE_BLOCKING) }
         }
-        return rms(bytes)
+        return rms(boosted)
     }
 
     fun flushPlayback() {

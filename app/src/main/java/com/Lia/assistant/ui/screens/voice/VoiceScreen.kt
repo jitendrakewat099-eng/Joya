@@ -15,12 +15,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -32,9 +30,8 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -45,8 +42,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontStyle
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -57,18 +52,15 @@ import com.Lia.assistant.data.ApiKeyStore
 import com.Lia.assistant.data.NovaAppState
 import com.Lia.assistant.data.NovaOrbState
 import com.Lia.assistant.ui.components.NovaButton
-import com.Lia.assistant.ui.components.NovaButtonStyle
-import com.Lia.assistant.ui.components.NovaVoiceRingVisualizer
-import com.Lia.assistant.ui.fx.LiaOrb3D
-import com.Lia.assistant.ui.theme.InstrumentSerifFamily
 import com.Lia.assistant.ui.theme.LocalNovaColors
 import com.Lia.assistant.ui.theme.NovaRadii
 import com.Lia.assistant.ui.theme.NovaSpacing
-import com.Lia.assistant.ui.theme.nightSky
-import com.Lia.assistant.ui.theme.rememberDeviceTilt
 import com.Lia.assistant.voice.VoiceForegroundService
 import com.Lia.assistant.voice.VoiceSessionManager
 
+/**
+ * Clean, plain voice screen with zero text overlay and zero glow/lighting effects.
+ */
 @Composable
 fun VoiceScreen(
     appState: NovaAppState,
@@ -77,15 +69,9 @@ fun VoiceScreen(
 ) {
     val context = LocalContext.current
     val colors = LocalNovaColors.current
-    val tilt by rememberDeviceTilt()
 
     val orbState by VoiceSessionManager.state.collectAsStateWithLifecycle()
-    val amplitude by VoiceSessionManager.amplitude.collectAsStateWithLifecycle()
     val muted by VoiceSessionManager.muted.collectAsStateWithLifecycle()
-    val statusText by VoiceSessionManager.statusText.collectAsStateWithLifecycle()
-    val lastUser by VoiceSessionManager.lastUserTranscript.collectAsStateWithLifecycle()
-    val lastAssistant by VoiceSessionManager.lastAssistantTranscript.collectAsStateWithLifecycle()
-    val lastError by VoiceSessionManager.lastError.collectAsStateWithLifecycle()
 
     val lifecycleOwner = LocalLifecycleOwner.current
     var hasMicPermission by remember {
@@ -96,7 +82,7 @@ fun VoiceScreen(
     }
     var hasApiKey by remember { mutableStateOf(ApiKeyStore.hasKey(context)) }
 
-    androidx.compose.runtime.DisposableEffect(lifecycleOwner, context) {
+    DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 hasApiKey = ApiKeyStore.hasKey(context)
@@ -125,7 +111,6 @@ fun VoiceScreen(
     LaunchedEffect(hasApiKey, hasMicPermission) {
         if (!hasApiKey) return@LaunchedEffect
         if (hasMicPermission) {
-            // Starts the foreground service; intentionally does NOT stop on dispose
             VoiceForegroundService.start(context)
         } else {
             val perms = buildList {
@@ -138,107 +123,55 @@ fun VoiceScreen(
         }
     }
 
-    val ambientColor = when (orbState) {
-        NovaOrbState.LISTENING -> colors.lagoon
-        NovaOrbState.SPEAKING -> colors.lotus
-        NovaOrbState.ERROR -> colors.error
-        NovaOrbState.CONNECTING -> colors.accentSecondary
-        else -> colors.accent
+    val ringColor = when {
+        !hasApiKey || !hasMicPermission || orbState == NovaOrbState.ERROR -> colors.error
+        muted -> colors.warning
+        else -> colors.surfaceBorder
     }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .nightSky(ambientColor, tilt.x, tilt.y)
+            .background(colors.background)
             .windowInsetsPadding(WindowInsets.safeDrawing)
             .padding(NovaSpacing.xl)
     ) {
-        // Subtle top label
-        Text(
-            text = "${appState.assistantName} · ${appState.personality.displayName}",
-            style = MaterialTheme.typography.labelLarge,
-            color = colors.textSecondary,
-            modifier = Modifier.align(Alignment.TopCenter)
-        )
-
+        // Plain, calm center mic circle with zero glow, zero animation shimmer, zero text
         Column(
-            modifier = Modifier
-                .align(Alignment.Center)
-                .fillMaxWidth(),
+            modifier = Modifier.align(Alignment.Center),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Box(contentAlignment = Alignment.Center) {
-                if (orbState == NovaOrbState.SPEAKING) {
-                    NovaVoiceRingVisualizer(
-                        amplitude = amplitude,
-                        color = colors.accent,
-                        modifier = Modifier.size(300.dp),
-                        bars = 48
-                    )
-                }
-                LiaOrb3D(
-                    state = when {
-                        !hasApiKey || !hasMicPermission -> NovaOrbState.ERROR
-                        else -> orbState
+            Box(
+                modifier = Modifier
+                    .size(136.dp)
+                    .clip(CircleShape)
+                    .background(colors.surfaceRaised)
+                    .border(BorderStroke(1.5.dp, ringColor), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (muted) Icons.Default.MicOff else Icons.Default.Mic,
+                    contentDescription = if (muted) "Microphone muted" else "${appState.assistantName} voice active",
+                    tint = if (!hasApiKey || !hasMicPermission || orbState == NovaOrbState.ERROR) {
+                        colors.error
+                    } else {
+                        colors.textPrimary
                     },
-                    size = 240.dp,
-                    amplitude = amplitude,
-                    style = appState.orbStyle,
-                    assistantName = appState.assistantName
-                )
-            }
-
-            Spacer(Modifier.height(NovaSpacing.xl))
-
-            val caption = when {
-                !hasApiKey -> "Add your Gemini API key in Settings to start talking."
-                !hasMicPermission -> "Microphone permission is needed to hear you."
-                !lastError.isNullOrBlank() && orbState == NovaOrbState.ERROR -> lastError.orEmpty()
-                else -> statusText
-            }
-            Text(
-                text = caption,
-                fontFamily = InstrumentSerifFamily,
-                fontStyle = FontStyle.Italic,
-                style = MaterialTheme.typography.headlineMedium,
-                color = if (orbState == NovaOrbState.ERROR || !hasApiKey || !hasMicPermission) {
-                    colors.error
-                } else colors.textPrimary,
-                textAlign = TextAlign.Center
-            )
-
-            if (lastUser.isNotBlank()) {
-                Spacer(Modifier.height(NovaSpacing.md))
-                Text(
-                    text = "You: $lastUser",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = colors.textSecondary,
-                    textAlign = TextAlign.Center,
-                    maxLines = 2
-                )
-            }
-            if (lastAssistant.isNotBlank()) {
-                Spacer(Modifier.height(NovaSpacing.xs))
-                Text(
-                    text = lastAssistant,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = colors.accent,
-                    textAlign = TextAlign.Center,
-                    maxLines = 2
+                    modifier = Modifier.size(48.dp)
                 )
             }
 
             if (!hasApiKey) {
                 Spacer(Modifier.height(NovaSpacing.xl))
                 NovaButton(
-                    text = "Open Settings",
+                    text = "Settings",
                     onClick = onOpenSettings,
                     icon = Icons.Default.Settings
                 )
             } else if (!hasMicPermission) {
                 Spacer(Modifier.height(NovaSpacing.xl))
                 NovaButton(
-                    text = "Grant Microphone",
+                    text = "Allow Mic",
                     onClick = {
                         permissionLauncher.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
                     },
@@ -247,12 +180,12 @@ fun VoiceScreen(
             }
         }
 
-        // Frosted bottom control row: Mute, Stop (large red-tinted), Close
+        // Plain bottom control bar: Mute, Stop, Close
         Row(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .clip(RoundedCornerShape(NovaRadii.pill))
-                .background(colors.surfaceGlass)
+                .background(colors.surfaceRaised)
                 .border(BorderStroke(1.dp, colors.surfaceBorder), RoundedCornerShape(NovaRadii.pill))
                 .padding(horizontal = NovaSpacing.lg, vertical = NovaSpacing.sm),
             horizontalArrangement = Arrangement.spacedBy(NovaSpacing.xl),
@@ -262,7 +195,7 @@ fun VoiceScreen(
                 onClick = { VoiceSessionManager.toggleMute() },
                 modifier = Modifier
                     .clip(CircleShape)
-                    .background(if (muted) colors.warning.copy(alpha = 0.25f) else colors.surfaceRaised)
+                    .background(if (muted) colors.warning.copy(alpha = 0.22f) else colors.surface)
                     .testTag("voice_mute_button")
             ) {
                 Icon(
@@ -280,7 +213,7 @@ fun VoiceScreen(
                 modifier = Modifier
                     .size(64.dp)
                     .clip(CircleShape)
-                    .background(colors.error.copy(alpha = 0.26f))
+                    .background(colors.error.copy(alpha = 0.18f))
                     .border(BorderStroke(1.5.dp, colors.error), CircleShape)
                     .testTag("voice_stop_button")
             ) {
@@ -296,12 +229,12 @@ fun VoiceScreen(
                 onClick = onClose,
                 modifier = Modifier
                     .clip(CircleShape)
-                    .background(colors.surfaceRaised)
+                    .background(colors.surface)
                     .testTag("voice_close_button")
             ) {
                 Icon(
                     imageVector = Icons.Default.Close,
-                    contentDescription = "Minimize voice mode",
+                    contentDescription = "Close voice screen",
                     tint = colors.textPrimary
                 )
             }

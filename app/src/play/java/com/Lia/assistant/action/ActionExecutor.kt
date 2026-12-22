@@ -76,6 +76,14 @@ object ActionExecutor {
                 }
             }
 
+            "get_battery_status" -> DeviceControlHelper.getBatteryStatus(context)
+            "get_setting_status" -> DeviceControlHelper.getSettingStatus(context, args.optString("setting", "all"))
+            "change_setting" -> DeviceControlHelper.applyDirectOrOpenPanel(
+                context,
+                args.optString("setting"),
+                args.optString("value", "open")
+            )
+
             else -> JSONObject().put("error", "Unknown tool: $name")
         }
     }

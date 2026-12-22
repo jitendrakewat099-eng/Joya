@@ -18,7 +18,6 @@ import androidx.lifecycle.lifecycleScope
 import com.Lia.assistant.data.NovaAppState
 import com.Lia.assistant.forge.ForgeController
 import com.Lia.assistant.license.AccessKeyManager
-import com.Lia.assistant.ui.fx.ListeningEdgeGlowDialogHost
 import com.Lia.assistant.ui.navigation.NovaApp
 import com.Lia.assistant.ui.screens.splash.LiaSplash3D
 import com.Lia.assistant.ui.screens.splash.SplashSession
@@ -38,9 +37,6 @@ class MainActivity : ComponentActivity() {
         setContent {
             val appState = remember { NovaAppState(applicationContext) }
             var showSplash by remember { mutableStateOf(!SplashSession.played) }
-            val voiceState by VoiceSessionManager.state.collectAsStateWithLifecycle()
-            val voiceActive by VoiceSessionManager.isActive.collectAsStateWithLifecycle()
-            val voiceAmp by VoiceSessionManager.amplitude.collectAsStateWithLifecycle()
 
             NovaTheme(mode = appState.themeMode, reducedMotion = appState.reducedMotion) {
                 Box(modifier = Modifier.fillMaxSize()) {
@@ -52,12 +48,6 @@ class MainActivity : ComponentActivity() {
                             onFinished = { showSplash = false }
                         )
                     }
-
-                    ListeningEdgeGlowDialogHost(
-                        state = voiceState,
-                        active = voiceActive,
-                        amplitude = voiceAmp
-                    )
                 }
             }
         }

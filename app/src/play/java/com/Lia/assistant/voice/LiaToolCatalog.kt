@@ -51,5 +51,31 @@ object LiaToolCatalog {
                 required = listOf("prompt_text")
             )
         )
+        put(
+            functionDecl(
+                name = "get_battery_status",
+                description = "Check the phone's current battery percentage, charging status, charge source, battery saver state, and temperature."
+            )
+        )
+        put(
+            functionDecl(
+                name = "get_setting_status",
+                description = "Inspect the current state of any phone setting (or all settings at once).",
+                params = mapOf(
+                    "setting" to "wifi, bluetooth, location, brightness, airplane_mode, auto_rotate, ringer_mode, volume, media_volume, ring_volume, alarm_volume, dnd, battery_saver, flashlight, or all"
+                )
+            )
+        )
+        put(
+            functionDecl(
+                name = "change_setting",
+                description = "Turn supported settings on/off (flashlight, volume, ringer, brightness/auto-rotate when allowed) or open the exact Android Settings panel for Wi-Fi, Bluetooth, Location, and more.",
+                params = mapOf(
+                    "setting" to "wifi, bluetooth, location, brightness, airplane_mode, auto_rotate, ringer_mode, volume, media_volume, ring_volume, alarm_volume, dnd, battery_saver, flashlight, mobile_data, hotspot, display, notifications, storage, language, apps, privacy, security",
+                    "value" to "on, off, open, auto, manual, up, down, mute, unmute, vibrate, silent, normal, or 0-100"
+                ),
+                required = listOf("setting")
+            )
+        )
     }
 }

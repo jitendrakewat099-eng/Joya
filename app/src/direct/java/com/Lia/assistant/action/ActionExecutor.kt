@@ -81,8 +81,62 @@ object ActionExecutor {
             "execute_whatsapp_task" -> WhatsAppAgent.execute(context, args)
             "whatsapp_task_control" -> WhatsAppAgent.control(args)
 
+            "get_battery_status" -> DeviceControlHelper.getBatteryStatus(context)
+            "get_setting_status" -> DeviceControlHelper.getSettingStatus(context, args.optString("setting", "all"))
+            "change_setting" -> handleChangeSettingDirect(context, args)
+
             else -> JSONObject().put("error", "Unknown tool: $name")
         }
+    }
+
+    private suspend fun handleChangeSettingDirect(context: Context, args: JSONObject): JSONObject {
+        val rawSetting = args.optString("setting")
+        val rawValue = args.optString("value", "open")
+        val key = DeviceControlHelper.normalizeSettingKey(rawSetting)
+        val base = DeviceControlHelper.applyDirectOrOpenPanel(context, key, rawValue)
+        val desiredOn = DeviceControlHelper.parseBooleanValue(rawValue)
+        if (!DeviceControlHelper.isOsRestrictedToggle(key) || desiredOn == null) {
+            return base
+        }
+
+        val svc = NovaAccessibilityService.instance
+            ?: return base.put("note", "Settings panel opened. Enable Accessibility for automatic toggle taps.")
+
+        val currentBefore = DeviceControlHelper.getSettingStatus(context, key)
+        val alreadyMatches = when {
+            currentBefore.has("enabled") && currentBefore.opt("enabled") is Boolean ->
+                currentBefore.optBoolean("enabled") == desiredOn
+            currentBefore.optString("enabled") == "on" -> desiredOn
+            currentBefore.optString("enabled") == "off" -> !desiredOn
+            else -> false
+        }
+        if (alreadyMatches) {
+            return JSONObject()
+                .put("result", "already_set")
+                .put("setting", key)
+                .put("enabled", desiredOn)
+        }
+
+        val labels = when (key) {
+            "wifi" -> listOf("Wi-Fi", "Use Wi-Fi", "Wi‑Fi", "WLAN")
+            "bluetooth" -> listOf("Use Bluetooth", "Bluetooth")
+            "location" -> listOf("Use location", "Location")
+            "airplane_mode" -> listOf("Airplane mode", "Flight mode")
+            "battery_saver" -> listOf("Use Battery Saver", "Battery Saver", "Turn on now")
+            else -> listOf(key.replace('_', ' '))
+        }
+        repeat(4) {
+            delay(350L)
+            for (label in labels) {
+                if (svc.tapText(label)) {
+                    delay(250L)
+                    return DeviceControlHelper.getSettingStatus(context, key)
+                        .put("result", "toggled_via_accessibility")
+                        .put("requested_enabled", desiredOn)
+                }
+            }
+        }
+        return base.put("result", "panel_opened_toggle_not_found")
     }
 
     private suspend fun handleMessageContactDirect(context: Context, args: JSONObject): JSONObject {

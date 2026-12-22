@@ -2,6 +2,7 @@ package com.Lia.assistant
 
 import com.Lia.assistant.action.AppLauncher
 import com.Lia.assistant.action.ContactResolver
+import com.Lia.assistant.action.DeviceControlHelper
 import com.Lia.assistant.data.DetectedLanguage
 import com.Lia.assistant.data.LanguagePreference
 import com.Lia.assistant.data.Personality
@@ -14,6 +15,7 @@ import com.Lia.assistant.voice.EchoGuardEngine
 import com.Lia.assistant.voice.GeminiTextClient
 import com.Lia.assistant.voice.IdentityResponder
 import com.Lia.assistant.voice.LanguageDetector
+import com.Lia.assistant.voice.LiveAudioIO
 import com.Lia.assistant.voice.PersonalityPromptBuilder
 import com.Lia.assistant.voice.PromptDeliveryController
 import com.Lia.assistant.voice.ToolCallDeduplicator
@@ -332,5 +334,56 @@ class VoiceAndBrainTest {
         val secondText = second.getJSONArray("parts").getJSONObject(0).getString("text")
         assertTrue(secondText.contains("Short prompt"))
         assertTrue(secondText.contains("Extra line"))
+    }
+
+    @Test
+    fun deviceControlHelper_andAudioClarityGain_workAsExpected() {
+        assertEquals("wifi", DeviceControlHelper.normalizeSettingKey("वाई-फ़ाई"))
+        assertEquals("wifi", DeviceControlHelper.normalizeSettingKey("Wi-Fi"))
+        assertEquals("bluetooth", DeviceControlHelper.normalizeSettingKey("ब्लूटूथ"))
+        assertEquals("location", DeviceControlHelper.normalizeSettingKey("GPS"))
+        assertEquals("brightness", DeviceControlHelper.normalizeSettingKey("ब्राइटनेस"))
+        assertEquals("flashlight", DeviceControlHelper.normalizeSettingKey("टॉर्च"))
+        assertEquals("all", DeviceControlHelper.normalizeSettingKey(""))
+
+        assertEquals(true, DeviceControlHelper.parseBooleanValue("on"))
+        assertEquals(true, DeviceControlHelper.parseBooleanValue("चालू"))
+        assertEquals(false, DeviceControlHelper.parseBooleanValue("off"))
+        assertEquals(false, DeviceControlHelper.parseBooleanValue("बंद"))
+        assertNull(DeviceControlHelper.parseBooleanValue("maybe"))
+
+        assertEquals(75, DeviceControlHelper.parsePercent("75%"))
+        assertEquals(100, DeviceControlHelper.parsePercent("150"))
+        assertNull(DeviceControlHelper.parsePercent("auto"))
+
+        assertTrue(DeviceControlHelper.isOsRestrictedToggle("wifi"))
+        assertTrue(DeviceControlHelper.isOsRestrictedToggle("bluetooth"))
+        assertFalse(DeviceControlHelper.isOsRestrictedToggle("flashlight"))
+
+        // Verify PCM 16-bit clarity gain boosts quiet samples and clamps loud ones
+        val quietSample = 1000
+        val loudSample = 30000
+        val pcm = byteArrayOf(
+            (quietSample and 0xFF).toByte(),
+            ((quietSample shr 8) and 0xFF).toByte(),
+            (loudSample and 0xFF).toByte(),
+            ((loudSample shr 8) and 0xFF).toByte()
+        )
+        val boosted = LiveAudioIO.applySpeechClarityGain(pcm, 1.25f)
+        val outQuiet = ((boosted[1].toInt()) shl 8) or (boosted[0].toInt() and 0xFF)
+        val outLoud = ((boosted[3].toInt()) shl 8) or (boosted[2].toInt() and 0xFF)
+        assertEquals(1250, outQuiet)
+        assertEquals(Short.MAX_VALUE.toInt(), outLoud)
+
+        val voicePrompt = PersonalityPromptBuilder.build(
+            personality = Personality.NORMAL,
+            language = LanguagePreference.AUTO,
+            assistantName = "Joya",
+            userName = "Jitendra"
+        )
+        assertTrue(voicePrompt.contains("get_battery_status"))
+        assertTrue(voicePrompt.contains("get_setting_status"))
+        assertTrue(voicePrompt.contains("change_setting"))
+        assertTrue(voicePrompt.contains("loud, crisp, clear"))
     }
 }
