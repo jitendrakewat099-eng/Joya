@@ -60,6 +60,7 @@ class LiaNotificationListenerService : NotificationListenerService() {
             remoteInput = foundInput
         )
         WhatsAppUnreadStore.add(entry)
+        com.Lia.assistant.voice.ZoyaGlowController.triggerForNotificationPackage(pkg, "$appLabel · $title")
     }
 }
 

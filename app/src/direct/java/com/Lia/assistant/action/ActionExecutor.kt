@@ -57,7 +57,10 @@ object ActionExecutor {
                     ?: return JSONObject().put("result", "accessibility_not_enabled")
                 val text = args.optString("text").trim()
                 if (text.isEmpty()) JSONObject().put("error", "missing_text")
-                else JSONObject().put("result", if (svc.tapText(text)) "tapped" else "element_not_found")
+                else {
+                    com.Lia.assistant.voice.ZoyaGlowController.triggerAlert("screen_tap", text.take(18), holdMs = 2_500L)
+                    JSONObject().put("result", if (svc.tapText(text)) "tapped" else "element_not_found")
+                }
             }
 
             "type_text" -> {
@@ -71,6 +74,7 @@ object ActionExecutor {
                 val svc = NovaAccessibilityService.instance
                     ?: return JSONObject().put("result", "accessibility_not_enabled")
                 val dir = args.optString("direction", "down")
+                com.Lia.assistant.voice.ZoyaGlowController.triggerAlert("swipe_automation", "Scroll $dir", holdMs = 2_500L)
                 JSONObject().put("result", if (svc.scrollScreen(dir)) "scrolled" else "nothing_scrollable")
             }
 
@@ -91,9 +95,22 @@ object ActionExecutor {
             "execute_whatsapp_task" -> WhatsAppAgent.execute(context, args)
             "whatsapp_task_control" -> WhatsAppAgent.control(args)
 
-            "get_battery_status" -> DeviceControlHelper.getBatteryStatus(context)
+            "get_battery_status" -> DeviceControlHelper.getBatteryStatus(context).also { res ->
+                val pct = res.optInt("percent", -1)
+                val charging = res.optBoolean("is_charging", false)
+                when {
+                    pct in 1..20 && !charging ->
+                        com.Lia.assistant.voice.ZoyaGlowController.triggerAlert("low_battery", "Battery $pct%", holdMs = 5_000L, playChime = true)
+                    charging ->
+                        com.Lia.assistant.voice.ZoyaGlowController.triggerAlert("charging_status", "Charging $pct%", holdMs = 4_000L)
+                }
+            }
             "get_setting_status" -> DeviceControlHelper.getSettingStatus(context, args.optString("setting", "all"))
-            "change_setting" -> handleChangeSettingDirect(context, args)
+            "change_setting" -> handleChangeSettingDirect(context, args).also {
+                if (args.optString("setting").lowercase().contains("flash") || args.optString("setting").lowercase().contains("torch")) {
+                    com.Lia.assistant.voice.ZoyaGlowController.triggerAlert("torch_or_highlight", "Flashlight", holdMs = 3_000L)
+                }
+            }
 
             "send_verified_message" -> handleSendVerifiedMessageDirect(args)
             "get_unread_messages" -> handleGetUnreadMessages(args)
@@ -101,7 +118,9 @@ object ActionExecutor {
 
             "send_whatsapp_message" -> handleSendWhatsAppMessage(context, args)
             "announce_incoming_call" -> handleAnnounceIncomingCall(context, args)
-            "set_app_lock_policy" -> AppLockPolicyController.applyFromTool(context, args)
+            "set_app_lock_policy" -> AppLockPolicyController.applyFromTool(context, args).also {
+                com.Lia.assistant.voice.ZoyaGlowController.triggerAlert("lock_screen_action", "App Lock", holdMs = 4_000L)
+            }
             "web_search" -> com.Lia.assistant.voice.WebSearchService.search(context, args)
             "enforce_app_guard" -> com.Lia.assistant.voice.AppGuardController.executeFromTool(
                 context = context,
@@ -115,7 +134,22 @@ object ActionExecutor {
                         onComplete = {}
                     )
                 }
-            )
+            ).also { res ->
+                val allowed = res.optBoolean("allowed", false)
+                val alertKey = if (!allowed) "critical_alert" else "lock_screen_action"
+                com.Lia.assistant.voice.ZoyaGlowController.recordActionPlan(
+                    com.Lia.assistant.voice.ZoyaGlowPalette.buildActionPlanJson(
+                        wakeWordDetected = false,
+                        intent = if (allowed) "unlock_request" else "lock_screen",
+                        targetApp = "System",
+                        recipientOrTarget = args.optString("foreground_package").ifBlank { "protected_app" }.take(24),
+                        glow = com.Lia.assistant.voice.ZoyaGlowPalette.byAlert(alertKey),
+                        voiceLine = res.optString("message"),
+                        requiresUserConfirmation = !allowed,
+                        steps = listOf("evaluate_policy", if (!allowed) "return_home_and_lock" else "allow_access")
+                    )
+                )
+            }
 
             else -> JSONObject().put("error", "Unknown tool: $name")
         }
@@ -163,6 +197,7 @@ object ActionExecutor {
         }
 
         if (requireConfirmation) {
+            com.Lia.assistant.voice.ZoyaGlowController.triggerAlert("confirmation_pending", "Confirm $targetLabel".take(22), holdMs = 5_000L)
             return JSONObject()
                 .put("result", "confirmation_required")
                 .put("recipient", targetLabel)
@@ -218,6 +253,10 @@ object ActionExecutor {
                 return svc.tapSendAndVerify(messageText)
                     .put("recipient", targetLabel)
                     .put("action_block", actionBlock)
+                    .also { sendRes ->
+                        val alertKey = if (sendRes.optBoolean("verified_sent", false)) "auto_reply_sent" else "whatsapp_reply"
+                        com.Lia.assistant.voice.ZoyaGlowController.triggerAlert(alertKey, targetLabel.take(20), holdMs = 4_000L)
+                    }
             }
         }
         return JSONObject()

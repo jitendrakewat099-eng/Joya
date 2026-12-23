@@ -19,15 +19,18 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.Lia.assistant.data.NovaOrbState
 import com.Lia.assistant.ui.theme.LocalNovaColors
 import com.Lia.assistant.ui.theme.LocalNovaReducedMotion
+import com.Lia.assistant.voice.ZoyaGlowController
+import com.Lia.assistant.voice.ZoyaGlowPalette
 import kotlin.math.cos
 import kotlin.math.sin
 
 /**
  * Animated glowing edge / ambient light aura around the screen borders,
- * reacting smoothly to Zoya's voice state and audio amplitude.
+ * reacting smoothly to Zoya's 28-color alert palette, voice state, and audio amplitude.
  */
 @Composable
 fun ListeningEdgeGlowBorder(
@@ -39,27 +42,30 @@ fun ListeningEdgeGlowBorder(
     if (!active) return
     val colors = LocalNovaColors.current
     val reducedMotion = LocalNovaReducedMotion.current
+    val activeGlow by ZoyaGlowController.activeGlow.collectAsStateWithLifecycle()
 
     val primaryColor by animateColorAsState(
-        targetValue = when (state) {
-            NovaOrbState.LISTENING -> colors.lagoon
-            NovaOrbState.SPEAKING -> colors.edgePink
-            NovaOrbState.THINKING -> colors.edgeViolet
-            NovaOrbState.CONNECTING -> colors.accent
-            NovaOrbState.ERROR -> colors.edgeRed
-            NovaOrbState.IDLE -> colors.edgeViolet
+        targetValue = when {
+            activeGlow.id != ZoyaGlowPalette.IDLE.id -> Color(activeGlow.colorArgb)
+            state == NovaOrbState.LISTENING -> Color(ZoyaGlowPalette.byAlert("touch_start_listening").colorArgb)
+            state == NovaOrbState.SPEAKING -> Color(ZoyaGlowPalette.byAlert("voice_transcription").colorArgb)
+            state == NovaOrbState.THINKING -> Color(ZoyaGlowPalette.byAlert("screen_tap").colorArgb)
+            state == NovaOrbState.CONNECTING -> Color(ZoyaGlowPalette.byAlert("wake_word_zoya").colorArgb)
+            state == NovaOrbState.ERROR -> Color(ZoyaGlowPalette.byAlert("critical_alert").colorArgb)
+            else -> colors.edgeViolet
         },
         animationSpec = tween(420),
         label = "edgePrimary"
     )
     val secondaryColor by animateColorAsState(
-        targetValue = when (state) {
-            NovaOrbState.LISTENING -> colors.edgeViolet
-            NovaOrbState.SPEAKING -> colors.edgeViolet
-            NovaOrbState.THINKING -> colors.edgePink
-            NovaOrbState.CONNECTING -> colors.lagoon
-            NovaOrbState.ERROR -> colors.warning
-            NovaOrbState.IDLE -> colors.edgePink
+        targetValue = when {
+            activeGlow.id in setOf(9, 16, 27) -> Color(ZoyaGlowPalette.byAlert("good_morning_mode").colorArgb)
+            state == NovaOrbState.LISTENING -> Color(ZoyaGlowPalette.byAlert("wake_word_zoya").colorArgb)
+            state == NovaOrbState.SPEAKING -> Color(ZoyaGlowPalette.byAlert("instagram_dm").colorArgb)
+            state == NovaOrbState.THINKING -> Color(ZoyaGlowPalette.byAlert("note_saved").colorArgb)
+            state == NovaOrbState.CONNECTING -> Color(ZoyaGlowPalette.byAlert("touch_start_listening").colorArgb)
+            state == NovaOrbState.ERROR -> Color(ZoyaGlowPalette.byAlert("alarm_reminder").colorArgb)
+            else -> colors.edgePink
         },
         animationSpec = tween(420),
         label = "edgeSecondary"

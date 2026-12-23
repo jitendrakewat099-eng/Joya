@@ -155,6 +155,7 @@ object VoiceSessionManager {
                 callerDisplayName = callerLabel,
                 phoneE164 = null
             )
+            ZoyaGlowController.triggerAlert("call_alert", callerLabel.take(20), holdMs = 8_000L, playChime = true)
             liveClient?.sendClientTextTurn(
                 "Incoming call alert right now from: $callerLabel. Announce loudly and clearly in Hindi: " +
                     "\"$announcement\" Ask if they want to take it. " +
@@ -307,6 +308,7 @@ object VoiceSessionManager {
             _lastError.value = null
             _state.value = NovaOrbState.LISTENING
             _statusText.value = "$assistantName is listening..."
+            ZoyaGlowController.triggerAlert("touch_start_listening", "Listening", holdMs = 0L, playChime = true)
             if (micStartedForEpoch != epoch) {
                 micStartedForEpoch = epoch
                 val ok = audioIO?.startMic() ?: false
@@ -333,6 +335,9 @@ object VoiceSessionManager {
             val rms = audioIO?.playChunk(bytes) ?: 0f
             _state.value = NovaOrbState.SPEAKING
             _statusText.value = "$assistantName is speaking..."
+            if (ZoyaGlowController.canOverrideWithStateGlow()) {
+                ZoyaGlowController.triggerAlert("voice_transcription", "Speaking")
+            }
             _amplitude.value = rms.coerceIn(0.08f, 1f)
             armPlaybackSilenceWatchdog(epoch, assistantName)
         }
@@ -341,6 +346,19 @@ object VoiceSessionManager {
             if (!isCurrent()) return
             val clean = text.trim()
             if (clean.isEmpty()) return
+
+            ZoyaGlowPalette.detectGreetingOrWakeAlert(clean)?.let { glow ->
+                ZoyaGlowController.setGlow(
+                    glow = glow,
+                    label = when (glow.alert) {
+                        "good_morning_mode" -> "Good Morning"
+                        "good_night_mode" -> "Good Night"
+                        else -> "Hey Zoya"
+                    },
+                    holdMs = 5_000L,
+                    playChime = true
+                )
+            }
 
             val camCmd = CameraCommandParser.parse(clean)
             if (camCmd == CameraVoiceCommand.OFF) {
@@ -820,6 +838,7 @@ object VoiceSessionManager {
         _muted.value = false
         _state.value = NovaOrbState.IDLE
         _statusText.value = "Tap to talk"
+        ZoyaGlowController.resetToIdle()
     }
 
     fun refreshPickupGreetingSetting(context: Context) {

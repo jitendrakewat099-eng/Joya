@@ -45,6 +45,7 @@ import com.Lia.assistant.voice.ToolCallDeduplicator
 import com.Lia.assistant.voice.VoiceLatencyTracker
 import com.Lia.assistant.voice.WebSearchService
 import com.Lia.assistant.voice.ZoyaCallHelper
+import com.Lia.assistant.voice.ZoyaGlowPalette
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -848,5 +849,70 @@ class VoiceAndBrainTest {
         assertTrue(prompt.contains("enforce_app_guard"))
         assertTrue(prompt.contains("SENSOR & CAMERA INTRUSION GUARD"))
         assertTrue(prompt.contains("ZERO-APP-ACCESS & INSTANT CLOSE RULE"))
+    }
+
+    @Test
+    fun zoyaGlowPalette28_mapsAlertsActionPlansAndGreetings() {
+        assertEquals(28, ZoyaGlowPalette.ALL.size)
+        assertEquals((1..28).toList(), ZoyaGlowPalette.ALL.map { it.id })
+        val hexRegex = Regex("^#[0-9A-F]{6}$")
+        for (entry in ZoyaGlowPalette.ALL) {
+            assertTrue("Invalid hex ${entry.hex}", hexRegex.matches(entry.hex))
+        }
+
+        // Exact palette color lookups
+        assertEquals("#00F0FF", ZoyaGlowPalette.byAlert("touch_start_listening").hex)
+        assertEquals("#0066FF", ZoyaGlowPalette.byAlert("wake_word_zoya").hex)
+        assertEquals("#FFB000", ZoyaGlowPalette.byAlert("general_notification").hex)
+        assertEquals("#00E676", ZoyaGlowPalette.forAppPackage("com.whatsapp").hex)
+        assertEquals("#1DE9B6", ZoyaGlowPalette.forAppPackage("org.telegram.messenger").hex)
+        assertEquals("#FF2A85", ZoyaGlowPalette.forAppPackage("com.instagram.android").hex)
+        assertEquals("#1877F2", ZoyaGlowPalette.forAppPackage("com.facebook.orca").hex)
+        assertEquals("#38BDF8", ZoyaGlowPalette.forAppPackage("com.google.android.apps.messaging").hex)
+        assertEquals("#FF3B30", ZoyaGlowPalette.byAlert("critical_alert").hex)
+        assertEquals("#2B1B6E", ZoyaGlowPalette.byAlert("good_night_mode").hex)
+        assertEquals("#FF9E64", ZoyaGlowPalette.byAlert("good_morning_mode").hex)
+        assertEquals("#6B21A8", ZoyaGlowPalette.byAlert("lock_screen_action").hex)
+        assertEquals("#94A3B8", ZoyaGlowPalette.IDLE.hex)
+
+        // Wake & greeting detection
+        assertEquals(11, ZoyaGlowPalette.detectGreetingOrWakeAlert("गुड मॉर्निंग ज़ोया")?.id)
+        assertEquals(10, ZoyaGlowPalette.detectGreetingOrWakeAlert("good night")?.id)
+        assertEquals(2, ZoyaGlowPalette.detectGreetingOrWakeAlert("हे ज़ोया, क्या कर रही हो?")?.id)
+        assertNull(ZoyaGlowPalette.detectGreetingOrWakeAlert("आज का मौसम बताओ"))
+
+        // Structured JSON action plan format
+        val plan = ZoyaGlowPalette.buildActionPlanJson(
+            wakeWordDetected = true,
+            intent = "reply_message",
+            targetApp = "WhatsApp",
+            recipientOrTarget = "Rahul",
+            glow = ZoyaGlowPalette.byId(4),
+            voiceLine = "Rahul ko message bhej du?",
+            requiresUserConfirmation = true,
+            steps = listOf("open_whatsapp", "confirm_recipient", "tap_send")
+        )
+        assertTrue(plan.getBoolean("wake_word_detected"))
+        assertEquals("reply_message", plan.getString("intent"))
+        assertEquals("WhatsApp", plan.getString("target_app"))
+        assertEquals("Rahul", plan.getString("recipient_or_target"))
+        assertEquals(4, plan.getInt("glow_color_index"))
+        assertEquals("Emerald Green", plan.getString("glow_color_name"))
+        assertTrue(plan.getBoolean("requires_user_confirmation"))
+        assertEquals(3, plan.getJSONArray("steps").length())
+
+        // Prompt includes 28-color glow palette & greeting/confirmation rules
+        val prompt = PersonalityPromptBuilder.build(
+            personality = Personality.FRIENDLY,
+            language = LanguagePreference.HINDI,
+            assistantName = "Zoya",
+            userName = "Jitendra"
+        )
+        assertTrue(prompt.contains("zoya_glow_palette_28"))
+        assertTrue(prompt.contains("glow_color_index"))
+        assertTrue(prompt.contains("गुड मॉर्निंग"))
+        assertTrue(prompt.contains("गुड नाइट"))
+        assertTrue(prompt.contains("बिना पूछे भेज दो"))
+        assertTrue(prompt.contains("requires_user_confirmation"))
     }
 }

@@ -1,5 +1,6 @@
 package com.Lia.assistant.ui.fx
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,10 +23,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -32,13 +34,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.Lia.assistant.ui.theme.LocalNovaReducedMotion
+import com.Lia.assistant.voice.ZoyaGlowController
+import com.Lia.assistant.voice.ZoyaGlowPalette
 
 enum class ZoyaAuraState { IDLE, LISTENING, SPEAKING, OFFLINE_QUEUED }
 
@@ -53,6 +60,9 @@ fun ZoyaOverlayScaffold(
     content: @Composable BoxScope.() -> Unit
 ) {
     val reducedMotion = LocalNovaReducedMotion.current
+    val activeGlow by ZoyaGlowController.activeGlow.collectAsStateWithLifecycle()
+    val activeGlowLabel by ZoyaGlowController.activeLabel.collectAsStateWithLifecycle()
+
     val pulseAlpha = if (reducedMotion) {
         when (auraState) {
             ZoyaAuraState.SPEAKING -> 0.9f
@@ -91,12 +101,26 @@ fun ZoyaOverlayScaffold(
         anim
     }
 
-    val auraColors = when (auraState) {
-        ZoyaAuraState.SPEAKING -> listOf(Color(0xFF00E5FF), Color(0xFF7C4DFF), Color(0xFF00E5FF))
-        ZoyaAuraState.LISTENING -> listOf(Color(0xFF38BDF8), Color(0xFF22D3EE), Color(0xFF38BDF8))
-        ZoyaAuraState.OFFLINE_QUEUED -> listOf(Color(0xFFF59E0B), Color(0xFFFB7185), Color(0xFFF59E0B))
-        ZoyaAuraState.IDLE -> listOf(Color(0xFF64748B), Color(0xFF38BDF8), Color(0xFF64748B))
+    val targetPrimary = when {
+        activeGlow.id != ZoyaGlowPalette.IDLE.id -> Color(activeGlow.colorArgb)
+        auraState == ZoyaAuraState.OFFLINE_QUEUED -> Color(ZoyaGlowPalette.byAlert("general_notification").colorArgb)
+        auraState == ZoyaAuraState.SPEAKING -> Color(ZoyaGlowPalette.byAlert("voice_transcription").colorArgb)
+        auraState == ZoyaAuraState.LISTENING -> Color(ZoyaGlowPalette.byAlert("touch_start_listening").colorArgb)
+        else -> Color(ZoyaGlowPalette.IDLE.colorArgb)
     }
+    val targetSecondary = when {
+        activeGlow.id != ZoyaGlowPalette.IDLE.id && activeGlow.id in setOf(9, 16, 27) ->
+            Color(ZoyaGlowPalette.byAlert("good_morning_mode").colorArgb)
+        auraState == ZoyaAuraState.OFFLINE_QUEUED ->
+            Color(ZoyaGlowPalette.byAlert("confirmation_pending").colorArgb)
+        auraState == ZoyaAuraState.SPEAKING ->
+            Color(ZoyaGlowPalette.byAlert("wake_word_zoya").colorArgb)
+        else ->
+            Color(ZoyaGlowPalette.byAlert("screen_tap").colorArgb)
+    }
+    val animatedPrimary by animateColorAsState(targetPrimary, tween(380), label = "zoyaPrimaryGlow")
+    val animatedSecondary by animateColorAsState(targetSecondary, tween(380), label = "zoyaSecondaryGlow")
+    val auraColors = listOf(animatedPrimary, animatedSecondary, animatedPrimary)
 
     Box(
         modifier = Modifier
@@ -111,7 +135,7 @@ fun ZoyaOverlayScaffold(
                 drawRect(
                     brush = brush,
                     style = Stroke(width = 16.dp.toPx()),
-                    alpha = 0.20f
+                    alpha = 0.22f
                 )
                 // Crisp glowing border stroke
                 drawRect(
@@ -131,12 +155,32 @@ fun ZoyaOverlayScaffold(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = assistantLabel,
-                    color = Color.White,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold
-                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(9.dp)
+                            .clip(CircleShape)
+                            .background(animatedPrimary)
+                    )
+                    Text(
+                        text = assistantLabel,
+                        color = Color.White,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    if (activeGlow.id != ZoyaGlowPalette.IDLE.id && activeGlowLabel.isNotBlank()) {
+                        Text(
+                            text = activeGlowLabel,
+                            color = animatedPrimary,
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically

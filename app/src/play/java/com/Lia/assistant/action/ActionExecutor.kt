@@ -80,13 +80,26 @@ object ActionExecutor {
                 }
             }
 
-            "get_battery_status" -> DeviceControlHelper.getBatteryStatus(context)
+            "get_battery_status" -> DeviceControlHelper.getBatteryStatus(context).also { res ->
+                val pct = res.optInt("percent", -1)
+                val charging = res.optBoolean("is_charging", false)
+                when {
+                    pct in 1..20 && !charging ->
+                        com.Lia.assistant.voice.ZoyaGlowController.triggerAlert("low_battery", "Battery $pct%", holdMs = 5_000L, playChime = true)
+                    charging ->
+                        com.Lia.assistant.voice.ZoyaGlowController.triggerAlert("charging_status", "Charging $pct%", holdMs = 4_000L)
+                }
+            }
             "get_setting_status" -> DeviceControlHelper.getSettingStatus(context, args.optString("setting", "all"))
             "change_setting" -> DeviceControlHelper.applyDirectOrOpenPanel(
                 context,
                 args.optString("setting"),
                 args.optString("value", "open")
-            )
+            ).also {
+                if (args.optString("setting").lowercase().contains("flash") || args.optString("setting").lowercase().contains("torch")) {
+                    com.Lia.assistant.voice.ZoyaGlowController.triggerAlert("torch_or_highlight", "Flashlight", holdMs = 3_000L)
+                }
+            }
 
             "send_whatsapp_message" -> handleSendWhatsAppMessagePlay(context, args)
             "announce_incoming_call" -> handleAnnounceIncomingCallPlay(args)
@@ -94,7 +107,9 @@ object ActionExecutor {
                 .put(
                     "play_edition_note",
                     "Policy saved locally. Google Play edition cannot block third-party apps via Accessibility/Overlay."
-                )
+                ).also {
+                    com.Lia.assistant.voice.ZoyaGlowController.triggerAlert("lock_screen_action", "Policy Saved", holdMs = 4_000L)
+                }
             "web_search" -> com.Lia.assistant.voice.WebSearchService.search(context, args)
             "enforce_app_guard" -> com.Lia.assistant.voice.AppGuardController.executeFromTool(
                 context = context,
@@ -105,7 +120,21 @@ object ActionExecutor {
             ).put(
                 "play_edition_note",
                 "Google Play edition cannot close third-party apps or run background intrusion capture."
-            )
+            ).also { res ->
+                val allowed = res.optBoolean("allowed", false)
+                com.Lia.assistant.voice.ZoyaGlowController.recordActionPlan(
+                    com.Lia.assistant.voice.ZoyaGlowPalette.buildActionPlanJson(
+                        wakeWordDetected = false,
+                        intent = if (allowed) "unlock_request" else "lock_screen",
+                        targetApp = "System",
+                        recipientOrTarget = "guard_policy",
+                        glow = com.Lia.assistant.voice.ZoyaGlowPalette.byAlert(if (!allowed) "critical_alert" else "lock_screen_action"),
+                        voiceLine = res.optString("message"),
+                        requiresUserConfirmation = !allowed,
+                        steps = listOf("evaluate_policy", "log_audit_only_play_edition")
+                    )
+                )
+            }
 
             else -> JSONObject().put("error", "Unknown tool: $name")
         }
@@ -149,6 +178,7 @@ object ActionExecutor {
                 .put("action_block", actionBlock.put("auth_required", true))
         }
         if (requireConfirmation) {
+            com.Lia.assistant.voice.ZoyaGlowController.triggerAlert("confirmation_pending", "Confirm $targetLabel".take(22), holdMs = 5_000L)
             return JSONObject()
                 .put("result", "confirmation_required")
                 .put("recipient", targetLabel)
