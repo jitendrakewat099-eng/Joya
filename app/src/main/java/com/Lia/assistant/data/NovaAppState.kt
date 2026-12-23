@@ -92,6 +92,11 @@ class NovaAppState(context: Context) {
     )
         private set
 
+    var phoneTouchGreeting by mutableStateOf(
+        NovaPreferences.getBoolean(appContext, NovaPreferences.Keys.PHONE_TOUCH_GREETING, true)
+    )
+        private set
+
     var hasOnboarded by mutableStateOf(
         NovaPreferences.getBoolean(appContext, NovaPreferences.Keys.HAS_ONBOARDED, false)
     )
@@ -192,6 +197,11 @@ class NovaAppState(context: Context) {
     fun applyWakeWordEnabled(enabled: Boolean) {
         wakeWordEnabled = enabled
         NovaPreferences.putBoolean(appContext, NovaPreferences.Keys.WAKE_WORD_ENABLED, enabled)
+    }
+
+    fun applyPhoneTouchGreeting(enabled: Boolean) {
+        phoneTouchGreeting = enabled
+        NovaPreferences.putBoolean(appContext, NovaPreferences.Keys.PHONE_TOUCH_GREETING, enabled)
     }
 
     fun applyHasOnboarded(value: Boolean) {

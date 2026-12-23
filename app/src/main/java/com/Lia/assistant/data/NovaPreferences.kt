@@ -22,6 +22,7 @@ object NovaPreferences {
         const val VOICE_VOLUME = "voice_volume"
         const val ASSISTANT_NAME = "assistant_name"
         const val CONVERSATIONS_JSON = "conversations_json"
+        const val PHONE_TOUCH_GREETING = "phone_touch_greeting"
     }
 
     private fun prefs(context: Context): SharedPreferences =

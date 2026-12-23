@@ -89,9 +89,9 @@ object LiaToolCatalog {
         put(
             functionDecl(
                 name = "control_camera",
-                description = "Turn live camera viewing on or off, switch between front and back camera, or acknowledge ignoring an object in view.",
+                description = "Control the live camera in the background without interrupting voice: turn on/off, switch front/back, zoom in/out, capture a photo, start/stop background video recording (video-only MP4 so voice mic is uninterrupted), or ignore an object.",
                 params = mapOf(
-                    "action" to "on, off, front, back, or ignore"
+                    "action" to "on, off, front, back, zoom_in, zoom_out, photo, video_start, video_stop, or ignore"
                 ),
                 required = listOf("action")
             )

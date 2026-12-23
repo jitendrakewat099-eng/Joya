@@ -85,6 +85,7 @@ object VoiceSessionManager {
     private var playbackWatchdogJob: Job? = null
     private var quietTimerJob: Job? = null
     private var quietAckFallbackJob: Job? = null
+    private var pickupDetector: PhonePickupDetector? = null
 
     @Volatile
     private var micStartedForEpoch = -1L
@@ -133,10 +134,13 @@ object VoiceSessionManager {
         quietTimerJob?.cancel(); quietTimerJob = null
         quietAckFallbackJob?.cancel(); quietAckFallbackJob = null
         QuietModeController.reset()
+        FamilyGreetingController.reset()
         LiveCameraController.resetUserPreference()
         reconnectAttempts = 0
         isPlayingTurn = false
         micStartedForEpoch = -1L
+
+        syncPickupDetector(ctx)
 
         InstalledAppLabelCache.prewarm(ctx)
 
@@ -217,8 +221,24 @@ object VoiceSessionManager {
                 else -> null
             }
 
+            val resumeNote = if (isResuming) {
+                "Weak-network resume: Connection briefly dropped and just reconnected. Continue the conversation smoothly right where it stopped — DO NOT restart or greet again."
+            } else null
+
+            val ownerHindi = IdentityResponder.hindiDisplayName(
+                rawName = userName,
+                defaultEnglish = IdentityResponder.DEFAULT_OWNER_NAME,
+                defaultHindi = "जितेंद्र"
+            )
+            val familyNote = FamilyRelationMatcher.buildRecapNote(
+                FamilyGreetingController.activeRelation.value,
+                ownerHindi
+            )
+
             val recap = listOfNotNull(
+                resumeNote,
                 if (isResuming) memory.recap() else null,
+                familyNote,
                 batteryHint,
                 cameraHint
             ).joinToString("\n").takeIf { it.isNotBlank() }
@@ -307,11 +327,20 @@ object VoiceSessionManager {
                 return
             }
 
-            when (camCmd) {
-                CameraVoiceCommand.ON -> resumeCameraByUser(ctx)
-                CameraVoiceCommand.FRONT -> switchCameraLens(ctx, front = true)
-                CameraVoiceCommand.BACK -> switchCameraLens(ctx, front = false)
-                else -> Unit
+            if (camCmd == null && LiveCameraController.isRecordingVideo.value && CameraCommandParser.isBareStopCommand(clean)) {
+                LiveCameraController.stopVideoRecording()
+            } else {
+                when (camCmd) {
+                    CameraVoiceCommand.ON -> resumeCameraByUser(ctx)
+                    CameraVoiceCommand.FRONT -> switchCameraLens(ctx, front = true)
+                    CameraVoiceCommand.BACK -> switchCameraLens(ctx, front = false)
+                    CameraVoiceCommand.ZOOM_IN -> LiveCameraController.zoomIn()
+                    CameraVoiceCommand.ZOOM_OUT -> LiveCameraController.zoomOut()
+                    CameraVoiceCommand.TAKE_PHOTO -> capturePhotoInBackground(ctx)
+                    CameraVoiceCommand.START_VIDEO -> startVideoInBackground(ctx)
+                    CameraVoiceCommand.STOP_VIDEO -> LiveCameraController.stopVideoRecording()
+                    else -> Unit
+                }
             }
 
             if (!QuietModeController.isActive()) {
@@ -319,6 +348,23 @@ object VoiceSessionManager {
                 if (quietMins != null) {
                     armQuietMode(quietMins, epoch, assistantName)
                 }
+            }
+
+            val ownerName = NovaPreferences.getString(
+                ctx,
+                NovaPreferences.Keys.USER_NAME,
+                IdentityResponder.DEFAULT_OWNER_NAME
+            ).ifBlank { IdentityResponder.DEFAULT_OWNER_NAME }
+            val detectedRelation = FamilyRelationMatcher.detectRelation(clean, ownerName)
+            if (detectedRelation != null &&
+                (detectedRelation != FamilyGreetingController.activeRelation.value ||
+                    FamilyGreetingController.awaitingIdentity.value)
+            ) {
+                FamilyGreetingController.setRelation(detectedRelation)
+                val ownerHindi = IdentityResponder.hindiDisplayName(ownerName, "Jitendra", "जितेंद्र")
+                liveClient?.sendClientTextTurn(
+                    FamilyRelationMatcher.buildRelationTonePrompt(detectedRelation, ownerHindi)
+                )
             }
 
             _lastUserTranscript.value = clean
@@ -405,6 +451,51 @@ object VoiceSessionManager {
                         JSONObject()
                             .put("result", if (started) "camera_back" else "camera_permission_needed")
                             .put("status", if (started) "Switched to back camera." else "Camera permission is missing.")
+                    }
+                    "zoom_in" -> {
+                        val level = LiveCameraController.zoomIn()
+                        JSONObject()
+                            .put("result", "zoomed_in")
+                            .put("zoom", String.format(java.util.Locale.US, "%.1f", level))
+                            .put("status", "Zoomed in. Confirm briefly like 'हो गया'.")
+                    }
+                    "zoom_out" -> {
+                        val level = LiveCameraController.zoomOut()
+                        JSONObject()
+                            .put("result", "zoomed_out")
+                            .put("zoom", String.format(java.util.Locale.US, "%.1f", level))
+                            .put("status", "Zoomed out. Confirm briefly like 'हो गया'.")
+                    }
+                    "photo", "take_photo", "capture" -> {
+                        val started = LiveCameraController.hasPermission(ctx)
+                        if (started) {
+                            capturePhotoInBackground(ctx)
+                            JSONObject()
+                                .put("result", "photo_capturing")
+                                .put("status", "Photo captured and saved in background to Gallery (Pictures/Joya). Say just 'हो गया'.")
+                        } else {
+                            JSONObject()
+                                .put("result", "camera_permission_needed")
+                                .put("status", "Camera permission is missing. Tell the user plainly.")
+                        }
+                    }
+                    "video_start", "start_video", "record" -> {
+                        val started = startVideoInBackground(ctx)
+                        if (started) {
+                            JSONObject()
+                                .put("result", "video_started")
+                                .put("status", "Background video-only MP4 recording started so voice audio stays uninterrupted. Say just 'हो गया'.")
+                        } else {
+                            JSONObject()
+                                .put("result", "camera_unavailable")
+                                .put("status", "Could not start video recording (check camera permission). Tell the user plainly.")
+                        }
+                    }
+                    "video_stop", "stop_video", "stop_recording" -> {
+                        val stopped = LiveCameraController.stopVideoRecording()
+                        JSONObject()
+                            .put("result", if (stopped) "video_saved" else "not_recording")
+                            .put("status", if (stopped) "Video stopped and saved to Gallery (Movies/Joya). Say just 'हो गया'." else "No video recording was active.")
                     }
                     "ignore", "forget" -> {
                         JSONObject()
@@ -592,6 +683,19 @@ object VoiceSessionManager {
         }
     }
 
+    private fun capturePhotoInBackground(ctx: Context) {
+        LiveCameraController.capturePhoto(
+            context = ctx,
+            onFrame = { jpeg -> sendLiveVideoFrame(jpeg) },
+            onComplete = { /* silent background completion; voice stays uninterrupted */ }
+        )
+    }
+
+    private fun startVideoInBackground(ctx: Context): Boolean =
+        LiveCameraController.startVideoRecording(ctx) { jpeg ->
+            sendLiveVideoFrame(jpeg)
+        }
+
     private fun sendLiveVideoFrame(jpeg: ByteArray) {
         if (!_isActive.value) return
         if (QuietModeController.isSilencedNow()) return
@@ -651,6 +755,9 @@ object VoiceSessionManager {
         quietAckFallbackJob?.cancel()
         quietAckFallbackJob = null
         QuietModeController.reset()
+        FamilyGreetingController.reset()
+        pickupDetector?.stop()
+        pickupDetector = null
         LiveCameraController.stop()
         isPlayingTurn = false
         micStartedForEpoch = -1L
@@ -670,5 +777,35 @@ object VoiceSessionManager {
         _muted.value = false
         _state.value = NovaOrbState.IDLE
         _statusText.value = "Tap to talk"
+    }
+
+    fun refreshPickupGreetingSetting(context: Context) {
+        val ctx = appContext ?: context.applicationContext
+        if (!_isActive.value) return
+        syncPickupDetector(ctx)
+    }
+
+    private fun syncPickupDetector(ctx: Context) {
+        val enabled = NovaPreferences.getBoolean(ctx, NovaPreferences.Keys.PHONE_TOUCH_GREETING, true)
+        if (!enabled) {
+            pickupDetector?.stop()
+            pickupDetector = null
+            return
+        }
+        if (pickupDetector == null) {
+            pickupDetector = PhonePickupDetector(ctx) {
+                if (!_isActive.value || QuietModeController.isSilencedNow() || isPlayingTurn) return@PhonePickupDetector
+                if (FamilyGreetingController.awaitingIdentity.value) return@PhonePickupDetector
+                val ownerName = NovaPreferences.getString(
+                    ctx,
+                    NovaPreferences.Keys.USER_NAME,
+                    IdentityResponder.DEFAULT_OWNER_NAME
+                ).ifBlank { IdentityResponder.DEFAULT_OWNER_NAME }
+                val ownerHindi = IdentityResponder.hindiDisplayName(ownerName, "Jitendra", "जितेंद्र")
+                FamilyGreetingController.markAwaitingIdentity()
+                liveClient?.sendClientTextTurn(FamilyRelationMatcher.buildWhoAreYouPrompt(ownerHindi))
+            }
+        }
+        pickupDetector?.start()
     }
 }

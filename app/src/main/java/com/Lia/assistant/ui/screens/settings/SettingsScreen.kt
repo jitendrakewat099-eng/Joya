@@ -38,10 +38,14 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -86,12 +90,25 @@ fun SettingsScreen(
     val colors = LocalNovaColors.current
     val bottomBarInset = LocalBottomBarInset.current
 
+    val lifecycleOwner = LocalLifecycleOwner.current
     var hasKey by remember { mutableStateOf(ApiKeyStore.hasKey(context)) }
+    var keyRemaining by remember { mutableStateOf(ApiKeyStore.getRemainingLabel(context)) }
     var showKeyDialog by remember { mutableStateOf(false) }
     var keyDraft by remember { mutableStateOf("") }
     var showLanguagePicker by remember { mutableStateOf(false) }
     var showThemePicker by remember { mutableStateOf(false) }
     var showVoicePicker by remember { mutableStateOf(false) }
+
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasKey = ApiKeyStore.hasKey(context)
+                keyRemaining = ApiKeyStore.getRemainingLabel(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     Column(
         modifier = Modifier
@@ -136,8 +153,8 @@ fun SettingsScreen(
             NovaSettingsRow(
                 icon = Icons.Default.Key,
                 title = "Gemini API Key",
-                subtitle = "Stored locally on this device only",
-                value = if (hasKey) "Saved" else "Required",
+                subtitle = if (hasKey) "Stored locally · auto-clears after 3 days" else "Stored locally on this device for 3 days",
+                value = if (hasKey) keyRemaining ?: "Saved" else "Required",
                 iconTint = if (hasKey) colors.success else colors.warning,
                 onClick = {
                     keyDraft = ApiKeyStore.getKey(context)
@@ -165,6 +182,16 @@ fun SettingsScreen(
                 title = "Website Forge",
                 subtitle = "Create & view generated 3D websites",
                 onClick = onOpenForge
+            )
+            NovaSettingsRow(
+                icon = Icons.Default.Security,
+                title = "Phone Pickup Greeting",
+                subtitle = "Ask 'Aap kaun?' on pickup in Voice Mode & match family tone",
+                checked = appState.phoneTouchGreeting,
+                onCheckedChange = { enabled ->
+                    appState.applyPhoneTouchGreeting(enabled)
+                    VoiceSessionManager.refreshPickupGreetingSetting(context)
+                }
             )
         }
 
@@ -291,7 +318,7 @@ fun SettingsScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(NovaSpacing.sm)) {
                     Text(
-                        text = "Paste your personal Gemini API key. It stays in private device storage and is never logged.",
+                        text = "Paste your personal Gemini API key. It stays in private device storage for 3 days (72 hours) and then clears automatically. Google controls your actual API quota and billing.",
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.textSecondary
                     )
@@ -307,12 +334,26 @@ fun SettingsScreen(
                 TextButton(onClick = {
                     ApiKeyStore.saveKey(context, keyDraft)
                     hasKey = ApiKeyStore.hasKey(context)
+                    keyRemaining = ApiKeyStore.getRemainingLabel(context)
                     showKeyDialog = false
-                }) { Text("Save", color = colors.accent) }
+                }) { Text("Save (3 days)", color = colors.accent) }
             },
             dismissButton = {
-                TextButton(onClick = { showKeyDialog = false }) {
-                    Text("Cancel", color = colors.textSecondary)
+                Row {
+                    if (hasKey) {
+                        TextButton(onClick = {
+                            ApiKeyStore.clearKey(context)
+                            hasKey = false
+                            keyRemaining = null
+                            keyDraft = ""
+                            showKeyDialog = false
+                        }) {
+                            Text("Clear", color = colors.error)
+                        }
+                    }
+                    TextButton(onClick = { showKeyDialog = false }) {
+                        Text("Cancel", color = colors.textSecondary)
+                    }
                 }
             }
         )

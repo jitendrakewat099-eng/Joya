@@ -3,6 +3,7 @@ package com.Lia.assistant
 import com.Lia.assistant.action.AppLauncher
 import com.Lia.assistant.action.ContactResolver
 import com.Lia.assistant.action.DeviceControlHelper
+import com.Lia.assistant.data.ApiKeyExpiryPolicy
 import com.Lia.assistant.data.DetectedLanguage
 import com.Lia.assistant.data.LanguagePreference
 import com.Lia.assistant.data.Personality
@@ -14,6 +15,8 @@ import com.Lia.assistant.voice.ChatPromptBuilder
 import com.Lia.assistant.voice.ChatTurn
 import com.Lia.assistant.voice.ConversationMemory
 import com.Lia.assistant.voice.EchoGuardEngine
+import com.Lia.assistant.voice.FamilyRelation
+import com.Lia.assistant.voice.FamilyRelationMatcher
 import com.Lia.assistant.voice.GeminiTextClient
 import com.Lia.assistant.voice.IdentityResponder
 import com.Lia.assistant.voice.LanguageDetector
@@ -445,6 +448,14 @@ class VoiceAndBrainTest {
         assertEquals(CameraVoiceCommand.BACK, CameraCommandParser.parse("पीछे वाला कैमरा चालू करो"))
         assertEquals(CameraVoiceCommand.FRONT, CameraCommandParser.parse("front camera"))
         assertEquals(CameraVoiceCommand.ON, CameraCommandParser.parse("कैमरा चालू करो"))
+        assertEquals(CameraVoiceCommand.ZOOM_IN, CameraCommandParser.parse("ज़ूम इन करो"))
+        assertEquals(CameraVoiceCommand.ZOOM_OUT, CameraCommandParser.parse("ज़ूम आउट करो"))
+        assertEquals(CameraVoiceCommand.ZOOM_OUT, CameraCommandParser.parse("ज़ूम कम करो"))
+        assertEquals(CameraVoiceCommand.TAKE_PHOTO, CameraCommandParser.parse("फोटो खींच लो"))
+        assertEquals(CameraVoiceCommand.START_VIDEO, CameraCommandParser.parse("वीडियो बना लो"))
+        assertEquals(CameraVoiceCommand.STOP_VIDEO, CameraCommandParser.parse("वीडियो रोक दो"))
+        assertTrue(CameraCommandParser.isBareStopCommand("रोक दो"))
+        assertFalse(CameraCommandParser.isBareStopCommand("चलो घूमते हैं"))
         assertNull(CameraCommandParser.parse("आज मौसम कैसा है"))
 
         val voicePrompt = PersonalityPromptBuilder.build(
@@ -457,6 +468,56 @@ class VoiceAndBrainTest {
         assertTrue(voicePrompt.contains("facial expressions"))
         assertTrue(voicePrompt.contains("blurry, dark, or unclear"))
         assertTrue(voicePrompt.contains("control_camera"))
+        assertTrue(voicePrompt.contains("zoom_in"))
+        assertTrue(voicePrompt.contains("video_start"))
+        assertTrue(voicePrompt.contains("Weak-network rule"))
         assertTrue(voicePrompt.contains("strictly for this live conversation"))
+    }
+
+    @Test
+    fun apiKeyExpiryPolicy_enforcesThreeDayWindow() {
+        val t0 = 1_000_000L
+        val exp = ApiKeyExpiryPolicy.computeExpiryMs(t0)
+        assertEquals(t0 + 3L * 24L * 60L * 60L * 1000L, exp)
+        assertFalse(ApiKeyExpiryPolicy.isExpired(exp, t0 + 1_000L))
+        assertFalse(ApiKeyExpiryPolicy.isExpired(exp, exp - 1L))
+        assertTrue(ApiKeyExpiryPolicy.isExpired(exp, exp))
+        assertTrue(ApiKeyExpiryPolicy.isExpired(exp, exp + 60_000L))
+        assertEquals("3d left", ApiKeyExpiryPolicy.remainingLabel(exp, t0))
+        assertEquals("2d 23h left", ApiKeyExpiryPolicy.remainingLabel(exp, t0 + 60_000L))
+        assertEquals("5h left", ApiKeyExpiryPolicy.remainingLabel(t0 + 5L * 3_600_000L, t0))
+        assertEquals("15m left", ApiKeyExpiryPolicy.remainingLabel(t0 + 15L * 60_000L, t0))
+        assertEquals("Expired", ApiKeyExpiryPolicy.remainingLabel(exp, exp))
+    }
+
+    @Test
+    fun familyRelationMatcher_detectsRelationsAndIgnoresCallTargets() {
+        assertEquals(FamilyRelation.MAMI, FamilyRelationMatcher.detectRelation("मैं मामी बोल रही हूँ"))
+        assertEquals(FamilyRelation.MUMMY, FamilyRelationMatcher.detectRelation("मैं जितेंद्र की मम्मी हूँ"))
+        assertEquals(FamilyRelation.PAPA, FamilyRelationMatcher.detectRelation("papa bol raha hoon"))
+        assertEquals(FamilyRelation.DADA, FamilyRelationMatcher.detectRelation("मैं दादा हूँ"))
+        assertEquals(FamilyRelation.DADI, FamilyRelationMatcher.detectRelation("मैं दादी बोल रही हूँ"))
+        assertEquals(FamilyRelation.BAHAN, FamilyRelationMatcher.detectRelation("मैं बहन हूँ"))
+        assertEquals(FamilyRelation.BHAI, FamilyRelationMatcher.detectRelation("main bhai hoon"))
+        assertEquals(FamilyRelation.BHAI, FamilyRelationMatcher.detectRelation("मैं जितेंद्र का भाई हूँ"))
+        assertEquals(FamilyRelation.JIJA, FamilyRelationMatcher.detectRelation("जीजा जी बोल रहे हैं"))
+        assertEquals(FamilyRelation.OWNER, FamilyRelationMatcher.detectRelation("मैं जितेंद्र हूँ"))
+
+        // Commands aimed AT a family member must NOT switch speaker persona
+        assertNull(FamilyRelationMatcher.detectRelation("मम्मी को कॉल करो"))
+        assertNull(FamilyRelationMatcher.detectRelation("भाई को मैसेज भेजो"))
+        assertNull(FamilyRelationMatcher.detectRelation("call papa"))
+
+        val mamiPrompt = FamilyRelationMatcher.buildRelationTonePrompt(FamilyRelation.MAMI, "जितेंद्र")
+        assertTrue(mamiPrompt.contains("मामी जी"))
+        assertTrue(mamiPrompt.contains("क्या खोलना है, किसको कॉल करनी है, या किसको मैसेज भेजना है?"))
+
+        val voicePrompt = PersonalityPromptBuilder.build(
+            personality = Personality.FRIENDLY,
+            language = LanguagePreference.HINDI,
+            assistantName = "Joya",
+            userName = "Jitendra"
+        )
+        assertTrue(voicePrompt.contains("Family & phone pickup greeting rule"))
     }
 }
