@@ -26,7 +26,8 @@ object ChatPromptBuilder {
             PersonalityPromptBuilder.buildAssistantOperatingRules(
                 userName = owner,
                 isVoice = false
-            )
+            ),
+            PersonalityPromptBuilder.buildZoyaSecurityAndToolFormat(name, owner)
         ).joinToString("\n\n")
     }
 }

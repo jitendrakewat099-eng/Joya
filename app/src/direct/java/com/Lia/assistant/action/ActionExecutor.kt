@@ -1,8 +1,18 @@
 package com.Lia.assistant.action
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import android.telecom.TelecomManager
+import androidx.core.content.ContextCompat
 import com.Lia.assistant.agent.social.SocialAgentController
 import com.Lia.assistant.agent.whatsapp.WhatsAppAgent
+import com.Lia.assistant.agent.whatsapp.WhatsAppUnreadStore
+import com.Lia.assistant.voice.AppLockPolicyController
+import com.Lia.assistant.voice.NetworkResilience
+import com.Lia.assistant.voice.OfflineMessageQueue
+import com.Lia.assistant.voice.ZoyaCallHelper
 import kotlinx.coroutines.delay
 import org.json.JSONArray
 import org.json.JSONObject
@@ -85,8 +95,274 @@ object ActionExecutor {
             "get_setting_status" -> DeviceControlHelper.getSettingStatus(context, args.optString("setting", "all"))
             "change_setting" -> handleChangeSettingDirect(context, args)
 
+            "send_verified_message" -> handleSendVerifiedMessageDirect(args)
+            "get_unread_messages" -> handleGetUnreadMessages(args)
+            "reply_to_notification" -> handleReplyToNotification(context, args)
+
+            "send_whatsapp_message" -> handleSendWhatsAppMessage(context, args)
+            "announce_incoming_call" -> handleAnnounceIncomingCall(context, args)
+            "set_app_lock_policy" -> AppLockPolicyController.applyFromTool(context, args)
+            "web_search" -> com.Lia.assistant.voice.WebSearchService.search(context, args)
+            "enforce_app_guard" -> com.Lia.assistant.voice.AppGuardController.executeFromTool(
+                context = context,
+                args = args,
+                cameraPermissionGranted = com.Lia.assistant.voice.LiveCameraController.hasPermission(context),
+                onReturnHome = { NovaAccessibilityService.instance?.goHome() == true },
+                onCaptureSnapshot = {
+                    com.Lia.assistant.voice.LiveCameraController.capturePhoto(
+                        context = context,
+                        onFrame = {},
+                        onComplete = {}
+                    )
+                }
+            )
+
             else -> JSONObject().put("error", "Unknown tool: $name")
         }
+    }
+
+    private suspend fun handleSendWhatsAppMessage(context: Context, args: JSONObject): JSONObject {
+        val recipient = args.optJSONObject("recipient") ?: JSONObject()
+        val name = recipient.optString("name").trim()
+        val phone = recipient.optString("phone_e164").trim()
+        val messageText = args.optString("message_text").trim()
+        val language = args.optString("language", "hinglish")
+        val requireConfirmation = args.optBoolean("require_confirmation", true)
+        val queueIfOffline = args.optBoolean("queue_if_offline", true)
+        val auth = args.optJSONObject("auth_context") ?: JSONObject()
+        val speakerRole = auth.optString("speaker_role", "unknown").lowercase()
+        val passphraseMatched = auth.optBoolean("passphrase_matched", false)
+        val verificationMethod = auth.optString("verification_method", "none").lowercase()
+
+        val targetLabel = name.ifBlank { phone }.ifBlank { "unknown" }
+        val actionBlock = ZoyaCallHelper.buildActionBlock(
+            app = "WhatsApp",
+            intent = "send_whatsapp_message",
+            target = targetLabel,
+            authRequired = speakerRole == "unknown" || (speakerRole == "owner_jitendra" && verificationMethod == "none"),
+            fallbackIfOffline = if (queueIfOffline) "queued_locally_for_retry" else "fail_when_offline"
+        )
+
+        if (messageText.isEmpty() || (name.isEmpty() && phone.isEmpty())) {
+            return JSONObject()
+                .put("result", "missing_recipient_or_message")
+                .put("action_block", actionBlock)
+        }
+
+        val authorized = when (speakerRole) {
+            "owner_jitendra" -> verificationMethod != "none" || passphraseMatched ||
+                AppLockPolicyController.isOwnerSessionUnlocked(context)
+            "approved_friend" -> verificationMethod != "none" || passphraseMatched
+            else -> false
+        }
+        if (!authorized) {
+            return JSONObject()
+                .put("result", "auth_required")
+                .put("message", "मैसेज भेजने से पहले जितेंद्र का वेरिफ़िकेशन चाहिए।")
+                .put("action_block", actionBlock.put("auth_required", true))
+        }
+
+        if (requireConfirmation) {
+            return JSONObject()
+                .put("result", "confirmation_required")
+                .put("recipient", targetLabel)
+                .put("message_text", messageText)
+                .put("language", language)
+                .put("note", "Read recipient and exact message aloud, wait for explicit YES, then call again with require_confirmation=false.")
+                .put("action_block", actionBlock)
+        }
+
+        if (!NetworkResilience.isOnline(context) && queueIfOffline) {
+            val queued = OfflineMessageQueue.enqueue(context, name, phone, messageText, language)
+            return JSONObject()
+                .put("result", "queued_offline")
+                .put("queue_id", queued.id)
+                .put("pending_count", OfflineMessageQueue.pendingCount(context))
+                .put("note", "नेटवर्क अभी बंद है, मैसेज क़तार में सेव कर दिया गया है।")
+                .put("action_block", actionBlock)
+        }
+
+        val number = phone.ifBlank {
+            when (val lookup = ContactResolver.lookup(context, name)) {
+                is ContactResolver.LookupResult.Found -> lookup.number
+                ContactResolver.LookupResult.NoPermission -> return JSONObject()
+                    .put("result", "contacts_permission_required")
+                    .put("note", "Allow Contacts permission to resolve recipient number.")
+                    .put("action_block", actionBlock)
+                ContactResolver.LookupResult.NotFound -> return JSONObject()
+                    .put("result", "contact_not_found")
+                    .put("action_block", actionBlock)
+                is ContactResolver.LookupResult.Ambiguous -> return JSONObject()
+                    .put("result", "contact_ambiguous")
+                    .put("action_block", actionBlock)
+            }
+        }
+
+        val opened = CommIntents.openWhatsAppComposer(context, number, messageText)
+        if (!opened) {
+            return JSONObject()
+                .put("result", "whatsapp_unavailable")
+                .put("action_block", actionBlock)
+        }
+
+        val svc = NovaAccessibilityService.instance
+            ?: return JSONObject()
+                .put("result", "composer_opened")
+                .put("note", "Enable Accessibility Service once for automatic Send tap and 4-point verification.")
+                .put("action_block", actionBlock)
+
+        repeat(8) {
+            delay(400L)
+            svc.findNodeByText("Continue to chat")?.let { svc.clickNodeOrParent(it) }
+            if (svc.findSendButtonNode() != null) {
+                return svc.tapSendAndVerify(messageText)
+                    .put("recipient", targetLabel)
+                    .put("action_block", actionBlock)
+            }
+        }
+        return JSONObject()
+            .put("result", "composer_opened_send_not_found")
+            .put("verified_sent", false)
+            .put("action_block", actionBlock)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun handleAnnounceIncomingCall(context: Context, args: JSONObject): JSONObject {
+        val caller = args.optJSONObject("caller") ?: JSONObject()
+        val displayName = caller.optString("display_name")
+        val phone = caller.optString("phone_e164")
+        val ownerNearby = args.optBoolean("owner_nearby", true)
+        val template = args.optString("announcement_template", ZoyaCallHelper.DEFAULT_TEMPLATE)
+        val callAction = args.optString("call_action", "announce_only").lowercase()
+        val lowBandwidth = args.optBoolean("low_bandwidth_mode", true)
+
+        val announcement = ZoyaCallHelper.formatAnnouncement(template, displayName, phone)
+        val actionBlock = ZoyaCallHelper.buildActionBlock(
+            app = "Phone",
+            intent = "announce_incoming_call:$callAction",
+            target = displayName.ifBlank { phone }.ifBlank { "अनजान नंबर" },
+            authRequired = callAction == "reject",
+            fallbackIfOffline = "local_announcement_only"
+        )
+
+        val tm = context.getSystemService(TelecomManager::class.java)
+        return when (callAction) {
+            "announce_only" -> JSONObject()
+                .put("result", "announced")
+                .put("announcement", announcement)
+                .put("owner_nearby", ownerNearby)
+                .put("low_bandwidth_mode", lowBandwidth)
+                .put("action_block", actionBlock)
+
+            "silence" -> {
+                val hasPerm = ContextCompat.checkSelfPermission(context, Manifest.permission.MODIFY_PHONE_STATE) ==
+                    PackageManager.PERMISSION_GRANTED
+                if (hasPerm) {
+                    runCatching { tm?.silenceRinger() }
+                    JSONObject()
+                        .put("result", "ringer_silenced")
+                        .put("announcement", announcement)
+                        .put("action_block", actionBlock)
+                } else {
+                    val audioMgr = context.getSystemService(android.media.AudioManager::class.java)
+                    val silenced = runCatching {
+                        audioMgr?.adjustStreamVolume(
+                            android.media.AudioManager.STREAM_RING,
+                            android.media.AudioManager.ADJUST_MUTE,
+                            0
+                        )
+                        true
+                    }.getOrDefault(false)
+                    JSONObject()
+                        .put("result", if (silenced) "ring_stream_muted" else "dnd_permission_required")
+                        .put("announcement", announcement)
+                        .put("note", "If ringer is still ringing on Android 12+, allow Do Not Disturb access or use side volume button.")
+                        .put("action_block", actionBlock)
+                }
+            }
+
+            "reject" -> {
+                val hasAnswerPerm = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.ANSWER_PHONE_CALLS
+                ) == PackageManager.PERMISSION_GRANTED
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && hasAnswerPerm) {
+                    val ended = runCatching { tm?.endCall() == true }.getOrDefault(false)
+                    JSONObject()
+                        .put("result", if (ended) "call_rejected" else "no_active_ringing_call")
+                        .put("announcement", announcement)
+                        .put("action_block", actionBlock)
+                } else {
+                    JSONObject()
+                        .put("result", "answer_phone_calls_permission_required")
+                        .put("announcement", announcement)
+                        .put("note", "Call reject needs ANSWER_PHONE_CALLS permission on Android 9+.")
+                        .put("action_block", actionBlock)
+                }
+            }
+
+            "answer_and_greet" -> JSONObject()
+                .put("result", "in_call_audio_restricted_by_android")
+                .put("announcement", announcement)
+                .put("greeting_script", "Hello, I am Zoya, AI assistant for Jitendra. He cannot talk right now. Please share your message.")
+                .put("note", "Android does not allow normal apps to inject AI voice audio directly inside a live cellular phone call without default-dialer InCallService.")
+                .put("action_block", actionBlock)
+
+            else -> JSONObject()
+                .put("result", "unknown_call_action")
+                .put("action_block", actionBlock)
+        }
+    }
+
+    private suspend fun handleSendVerifiedMessageDirect(args: JSONObject): JSONObject {
+        val svc = NovaAccessibilityService.instance
+            ?: return JSONObject().put("result", "accessibility_not_enabled").put("verified_sent", false)
+        val message = args.optString("message")
+        val typeFirst = args.optBoolean("type_first", message.isNotBlank())
+        if (typeFirst && message.isNotBlank()) {
+            val typed = svc.typeText(message)
+            if (!typed) {
+                return JSONObject()
+                    .put("result", "input_field_not_found")
+                    .put("verified_sent", false)
+            }
+            delay(250L)
+        }
+        return svc.tapSendAndVerify(message)
+            .put("active_package", svc.activePackageName())
+    }
+
+    private fun handleGetUnreadMessages(args: JSONObject): JSONObject {
+        val appFilter = args.optString("app", "all")
+        val items = WhatsAppUnreadStore.listForApp(appFilter)
+        return JSONObject()
+            .put("result", "ok")
+            .put("count", items.size)
+            .put("messages", WhatsAppUnreadStore.toJsonArray(items))
+    }
+
+    private fun handleReplyToNotification(context: Context, args: JSONObject): JSONObject {
+        val sender = args.optString("sender").trim()
+        val appFilter = args.optString("app", "all")
+        val replyText = args.optString("reply_text")
+        val confirmedSensitive = args.optBoolean("confirmed_sensitive", false)
+        if (sender.isEmpty() || replyText.isBlank()) {
+            return JSONObject().put("error", "missing_sender_or_reply")
+        }
+        val entry = WhatsAppUnreadStore.findForReply(sender, appFilter)
+            ?: return JSONObject().put("result", "no_quick_reply_notification")
+        if (entry.sensitive && !confirmedSensitive) {
+            return JSONObject()
+                .put("result", "confirmation_required_sensitive")
+                .put("sender", entry.sender)
+                .put("app", entry.appLabel)
+                .put("note", "This message involves money, OTP, password, bank, or private info. Ask the user for explicit YES before sending.")
+        }
+        val sent = WhatsAppUnreadStore.sendNotificationReply(context, entry, replyText)
+        return JSONObject()
+            .put("result", if (sent) "reply_sent" else "reply_failed")
+            .put("sender", entry.sender)
+            .put("app", entry.appLabel)
     }
 
     private suspend fun handleChangeSettingDirect(context: Context, args: JSONObject): JSONObject {
@@ -165,15 +441,21 @@ object ActionExecutor {
         val svc = NovaAccessibilityService.instance
             ?: return JSONObject().put("result", "composer_opened").put("name", lookup.name)
 
-        repeat(12) {
+        repeat(8) {
             delay(400L)
             if (isWhatsApp) {
                 svc.findNodeByText("Continue to chat")?.let { svc.clickNodeOrParent(it) }
             }
-            if (svc.tapText("Send")) {
-                return JSONObject().put("result", "sent").put("name", lookup.name)
+            if (svc.findSendButtonNode() != null) {
+                val verify = svc.tapSendAndVerify(message)
+                return verify
+                    .put("name", lookup.name)
+                    .put("channel", if (isWhatsApp) "whatsapp" else "sms")
             }
         }
-        return JSONObject().put("result", "composer_opened_send_not_found").put("name", lookup.name)
+        return JSONObject()
+            .put("result", "composer_opened_send_not_found")
+            .put("verified_sent", false)
+            .put("name", lookup.name)
     }
 }

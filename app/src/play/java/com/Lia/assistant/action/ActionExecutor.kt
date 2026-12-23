@@ -1,6 +1,10 @@
 package com.Lia.assistant.action
 
 import android.content.Context
+import com.Lia.assistant.voice.AppLockPolicyController
+import com.Lia.assistant.voice.NetworkResilience
+import com.Lia.assistant.voice.OfflineMessageQueue
+import com.Lia.assistant.voice.ZoyaCallHelper
 import org.json.JSONObject
 
 object ActionExecutor {
@@ -84,7 +88,121 @@ object ActionExecutor {
                 args.optString("value", "open")
             )
 
+            "send_whatsapp_message" -> handleSendWhatsAppMessagePlay(context, args)
+            "announce_incoming_call" -> handleAnnounceIncomingCallPlay(args)
+            "set_app_lock_policy" -> AppLockPolicyController.applyFromTool(context, args)
+                .put(
+                    "play_edition_note",
+                    "Policy saved locally. Google Play edition cannot block third-party apps via Accessibility/Overlay."
+                )
+            "web_search" -> com.Lia.assistant.voice.WebSearchService.search(context, args)
+            "enforce_app_guard" -> com.Lia.assistant.voice.AppGuardController.executeFromTool(
+                context = context,
+                args = args,
+                cameraPermissionGranted = com.Lia.assistant.voice.LiveCameraController.hasPermission(context),
+                onReturnHome = { false },
+                onCaptureSnapshot = {}
+            ).put(
+                "play_edition_note",
+                "Google Play edition cannot close third-party apps or run background intrusion capture."
+            )
+
             else -> JSONObject().put("error", "Unknown tool: $name")
         }
+    }
+
+    private fun handleSendWhatsAppMessagePlay(context: Context, args: JSONObject): JSONObject {
+        val recipient = args.optJSONObject("recipient") ?: JSONObject()
+        val name = recipient.optString("name").trim()
+        val phone = recipient.optString("phone_e164").trim()
+        val messageText = args.optString("message_text").trim()
+        val language = args.optString("language", "hinglish")
+        val requireConfirmation = args.optBoolean("require_confirmation", true)
+        val queueIfOffline = args.optBoolean("queue_if_offline", true)
+        val auth = args.optJSONObject("auth_context") ?: JSONObject()
+        val speakerRole = auth.optString("speaker_role", "unknown").lowercase()
+        val passphraseMatched = auth.optBoolean("passphrase_matched", false)
+        val verificationMethod = auth.optString("verification_method", "none").lowercase()
+
+        val targetLabel = name.ifBlank { phone }.ifBlank { "unknown" }
+        val actionBlock = ZoyaCallHelper.buildActionBlock(
+            app = "WhatsApp",
+            intent = "send_whatsapp_message",
+            target = targetLabel,
+            authRequired = speakerRole == "unknown" || (speakerRole == "owner_jitendra" && verificationMethod == "none"),
+            fallbackIfOffline = if (queueIfOffline) "queued_locally_for_retry" else "fail_when_offline"
+        )
+
+        if (messageText.isEmpty() || (name.isEmpty() && phone.isEmpty())) {
+            return JSONObject().put("result", "missing_recipient_or_message").put("action_block", actionBlock)
+        }
+        val authorized = when (speakerRole) {
+            "owner_jitendra" -> verificationMethod != "none" || passphraseMatched ||
+                AppLockPolicyController.isOwnerSessionUnlocked(context)
+            "approved_friend" -> verificationMethod != "none" || passphraseMatched
+            else -> false
+        }
+        if (!authorized) {
+            return JSONObject()
+                .put("result", "auth_required")
+                .put("message", "मैसेज भेजने से पहले जितेंद्र का वेरिफ़िकेशन चाहिए।")
+                .put("action_block", actionBlock.put("auth_required", true))
+        }
+        if (requireConfirmation) {
+            return JSONObject()
+                .put("result", "confirmation_required")
+                .put("recipient", targetLabel)
+                .put("message_text", messageText)
+                .put("language", language)
+                .put("action_block", actionBlock)
+        }
+        if (!NetworkResilience.isOnline(context) && queueIfOffline) {
+            val queued = OfflineMessageQueue.enqueue(context, name, phone, messageText, language)
+            return JSONObject()
+                .put("result", "queued_offline")
+                .put("queue_id", queued.id)
+                .put("pending_count", OfflineMessageQueue.pendingCount(context))
+                .put("action_block", actionBlock)
+        }
+        val number = phone.ifBlank {
+            when (val lookup = ContactResolver.lookup(context, name)) {
+                is ContactResolver.LookupResult.Found -> lookup.number
+                ContactResolver.LookupResult.NoPermission -> return JSONObject()
+                    .put("result", "contacts_permission_required")
+                    .put("action_block", actionBlock)
+                ContactResolver.LookupResult.NotFound -> return JSONObject()
+                    .put("result", "contact_not_found")
+                    .put("action_block", actionBlock)
+                is ContactResolver.LookupResult.Ambiguous -> return JSONObject()
+                    .put("result", "contact_ambiguous")
+                    .put("action_block", actionBlock)
+            }
+        }
+        val opened = CommIntents.openWhatsAppComposer(context, number, messageText)
+        return JSONObject()
+            .put("result", if (opened) "composer_opened" else "whatsapp_unavailable")
+            .put("note", "Google Play edition opens WhatsApp pre-filled so the user taps Send.")
+            .put("action_block", actionBlock)
+    }
+
+    private fun handleAnnounceIncomingCallPlay(args: JSONObject): JSONObject {
+        val caller = args.optJSONObject("caller") ?: JSONObject()
+        val displayName = caller.optString("display_name")
+        val phone = caller.optString("phone_e164")
+        val template = args.optString("announcement_template", ZoyaCallHelper.DEFAULT_TEMPLATE)
+        val callAction = args.optString("call_action", "announce_only").lowercase()
+        val announcement = ZoyaCallHelper.formatAnnouncement(template, displayName, phone)
+        val actionBlock = ZoyaCallHelper.buildActionBlock(
+            app = "Phone",
+            intent = "announce_incoming_call:$callAction",
+            target = displayName.ifBlank { phone }.ifBlank { "अनजान नंबर" },
+            authRequired = callAction == "reject",
+            fallbackIfOffline = "local_announcement_only"
+        )
+        return JSONObject()
+            .put("result", if (callAction == "announce_only") "announced" else "restricted_in_play_edition")
+            .put("announcement", announcement)
+            .put("note", "Google Play edition cannot monitor, silence, reject, or inject voice into cellular phone calls.")
+            .put("action_block", actionBlock)
     }
 }

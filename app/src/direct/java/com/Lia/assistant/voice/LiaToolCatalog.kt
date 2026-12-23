@@ -177,5 +177,43 @@ object LiaToolCatalog {
                 required = listOf("action")
             )
         )
+        put(
+            functionDecl(
+                name = "send_verified_message",
+                description = "Type (optional) and tap the real Send button next to the input box (never keyboard Enter) in WhatsApp, Instagram, Messenger, Telegram, or SMS, then run 4 verification checks (input empty, bottom visible, clock/tick status, still present 2s later with no error).",
+                params = mapOf(
+                    "message" to "Exact message text to send and verify",
+                    "type_first" to "true to type into the input box before tapping Send, false if already typed"
+                ),
+                required = listOf("message")
+            )
+        )
+        put(
+            functionDecl(
+                name = "get_unread_messages",
+                description = "Read unread incoming message notifications from WhatsApp, Instagram, Messenger, Telegram, and SMS with exact text, sender, media type, and sensitivity flag.",
+                params = mapOf(
+                    "app" to "all, whatsapp, instagram, messenger, telegram, or sms"
+                )
+            )
+        )
+        put(
+            functionDecl(
+                name = "reply_to_notification",
+                description = "Reply directly into the same chat via Android notification reply (RemoteInput). Never auto-reply to sensitive money/OTP/password/bank messages without explicit user confirmation.",
+                params = mapOf(
+                    "sender" to "Sender display name",
+                    "app" to "whatsapp, instagram, messenger, telegram, sms, or all",
+                    "reply_text" to "Exact reply message text",
+                    "confirmed_sensitive" to "true ONLY after explicit user YES on a sensitive message"
+                ),
+                required = listOf("sender", "reply_text")
+            )
+        )
+        put(ZoyaToolDeclarations.sendWhatsAppMessage())
+        put(ZoyaToolDeclarations.announceIncomingCall())
+        put(ZoyaToolDeclarations.setAppLockPolicy())
+        put(ZoyaToolDeclarations.webSearch())
+        put(ZoyaToolDeclarations.enforceAppGuard())
     }
 }

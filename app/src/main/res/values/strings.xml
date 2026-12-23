@@ -1,10 +1,10 @@
 <resources>
-    <string name="app_name">Joya</string>
+    <string name="app_name">Zoya</string>
     <string name="notification_channel_voice_desc">Shows when a live voice session is active</string>
     <string name="notification_channel_forge_name">Website Forge</string>
     <string name="notification_channel_forge_desc">Notifies when a generated website is ready</string>
     <string name="action_stop">Stop</string>
-    <string name="accessibility_service_label">Joya Screen Assistant</string>
-    <string name="accessibility_service_description">Allows Joya (direct build) to read the active screen, tap buttons, type into focused fields, and scroll when you explicitly ask.</string>
+    <string name="accessibility_service_label">Zoya Screen Assistant</string>
+    <string name="accessibility_service_description">Allows Zoya (direct build) to read the active screen, tap buttons, type into focused fields, and scroll when you explicitly ask.</string>
     <string name="voice_service_description">Active microphone voice session</string>
 </resources>

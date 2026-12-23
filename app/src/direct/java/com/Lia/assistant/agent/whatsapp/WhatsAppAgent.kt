@@ -1,26 +1,65 @@
 package com.Lia.assistant.agent.whatsapp
 
+import android.app.Notification
+import android.app.RemoteInput
 import android.content.Context
+import android.content.Intent
+import android.os.Bundle
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import com.Lia.assistant.action.CommIntents
 import com.Lia.assistant.action.ContactResolver
 import com.Lia.assistant.action.NovaAccessibilityService
+import com.Lia.assistant.voice.IncomingMediaType
+import com.Lia.assistant.voice.IncomingMessageClassifier
 import org.json.JSONArray
 import org.json.JSONObject
 
-data class UnreadMessageEntry(val sender: String, val text: String, val postedAtMs: Long)
+data class UnreadMessageEntry(
+    val sender: String,
+    val text: String,
+    val postedAtMs: Long,
+    val appLabel: String = "WhatsApp",
+    val packageName: String = "com.whatsapp",
+    val mediaType: IncomingMediaType = IncomingMediaType.TEXT,
+    val sensitive: Boolean = false,
+    val replyAction: Notification.Action? = null,
+    val remoteInput: RemoteInput? = null
+)
 
 class LiaNotificationListenerService : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         val pkg = sbn?.packageName ?: return
-        if (pkg != "com.whatsapp" && pkg != "com.whatsapp.w4b") return
-        val extras = sbn.notification?.extras ?: return
+        val appLabel = IncomingMessageClassifier.appLabelForPackage(pkg) ?: return
+        val notification = sbn.notification ?: return
+        val extras = notification.extras ?: return
         val title = extras.getCharSequence("android.title")?.toString()?.trim().orEmpty()
-        val text = extras.getCharSequence("android.text")?.toString()?.trim().orEmpty()
-        if (title.isNotEmpty() && text.isNotEmpty()) {
-            WhatsAppUnreadStore.add(UnreadMessageEntry(title, text, sbn.postTime))
+        val text = (extras.getCharSequence("android.bigText") ?: extras.getCharSequence("android.text"))
+            ?.toString()?.trim().orEmpty()
+        if (title.isEmpty() || text.isEmpty()) return
+
+        var foundAction: Notification.Action? = null
+        var foundInput: RemoteInput? = null
+        notification.actions?.forEach { action ->
+            val input = action.remoteInputs?.firstOrNull()
+            if (foundAction == null && input != null) {
+                foundAction = action
+                foundInput = input
+            }
         }
+
+        val entry = UnreadMessageEntry(
+            sender = title,
+            text = text,
+            postedAtMs = sbn.postTime,
+            appLabel = appLabel,
+            packageName = pkg,
+            mediaType = IncomingMessageClassifier.detectMediaType(text),
+            sensitive = IncomingMessageClassifier.isSensitiveMessage(text),
+            replyAction = foundAction,
+            remoteInput = foundInput
+        )
+        WhatsAppUnreadStore.add(entry)
     }
 }
 
@@ -29,15 +68,66 @@ object WhatsAppUnreadStore {
 
     @Synchronized
     fun add(entry: UnreadMessageEntry) {
+        entries.removeAll {
+            it.appLabel == entry.appLabel &&
+                it.sender.equals(entry.sender, ignoreCase = true) &&
+                it.text == entry.text
+        }
         entries.addFirst(entry)
-        while (entries.size > 25) entries.removeLast()
+        while (entries.size > 40) entries.removeLast()
     }
 
     @Synchronized
     fun list(): List<UnreadMessageEntry> = entries.toList()
 
     @Synchronized
+    fun listForApp(appFilter: String?): List<UnreadMessageEntry> {
+        val clean = appFilter?.trim()?.lowercase().orEmpty()
+        if (clean.isEmpty() || clean == "all") return entries.toList()
+        return entries.filter { it.appLabel.lowercase().contains(clean) }
+    }
+
+    @Synchronized
+    fun findForReply(sender: String, appFilter: String? = null): UnreadMessageEntry? {
+        val s = sender.trim().lowercase()
+        val a = appFilter?.trim()?.lowercase().orEmpty()
+        return entries.firstOrNull { e ->
+            e.sender.lowercase().contains(s) &&
+                (a.isEmpty() || a == "all" || e.appLabel.lowercase().contains(a)) &&
+                e.replyAction != null && e.remoteInput != null
+        }
+    }
+
+    @Synchronized
     fun clear() = entries.clear()
+
+    fun sendNotificationReply(context: Context, entry: UnreadMessageEntry, replyText: String): Boolean {
+        val action = entry.replyAction ?: return false
+        val remoteInput = entry.remoteInput ?: return false
+        val intent = Intent()
+        val bundle = Bundle().apply {
+            putCharSequence(remoteInput.resultKey, replyText)
+        }
+        RemoteInput.addResultsToIntent(arrayOf(remoteInput), intent, bundle)
+        return runCatching {
+            action.actionIntent.send(context, 0, intent)
+            true
+        }.getOrDefault(false)
+    }
+
+    fun toJsonArray(items: List<UnreadMessageEntry>): JSONArray = JSONArray().apply {
+        items.forEach { e ->
+            put(
+                JSONObject()
+                    .put("app", e.appLabel)
+                    .put("sender", e.sender)
+                    .put("text", e.text)
+                    .put("media_type", e.mediaType.labelHindi)
+                    .put("sensitive", e.sensitive)
+                    .put("can_quick_reply", e.replyAction != null && e.remoteInput != null)
+            )
+        }
+    }
 }
 
 enum class WhatsAppAction {
@@ -64,11 +154,8 @@ object WhatsAppAgent {
 
         return when (action) {
             WhatsAppAction.READ_UNREAD -> {
-                val arr = JSONArray()
-                WhatsAppUnreadStore.list().forEach { e ->
-                    arr.put(JSONObject().put("sender", e.sender).put("text", e.text))
-                }
-                JSONObject().put("result", "ok").put("unread", arr)
+                val items = WhatsAppUnreadStore.listForApp("whatsapp")
+                JSONObject().put("result", "ok").put("unread", WhatsAppUnreadStore.toJsonArray(items))
             }
 
             WhatsAppAction.SEND_MESSAGE -> {
@@ -118,14 +205,15 @@ object WhatsAppAgent {
         }
     }
 
-    fun control(args: JSONObject): JSONObject {
+    suspend fun control(args: JSONObject): JSONObject {
         val cmd = args.optString("command").trim().uppercase()
         return when (cmd) {
             "CONFIRM" -> {
                 val svc = NovaAccessibilityService.instance
                     ?: return JSONObject().put("result", "accessibility_not_enabled")
-                val sent = svc.tapText("Send")
-                JSONObject().put("result", if (sent) "sent" else "send_button_not_found")
+                val msg = lastPendingMessage.orEmpty()
+                val verify = svc.tapSendAndVerify(msg)
+                verify.put("contact", lastPendingTarget.orEmpty())
             }
             "CANCEL" -> {
                 lastPendingTarget = null

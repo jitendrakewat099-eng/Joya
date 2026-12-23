@@ -8,7 +8,6 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -51,26 +50,24 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -79,18 +76,24 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.Lia.assistant.R
 import com.Lia.assistant.data.NovaAppState
 import com.Lia.assistant.data.NovaOrbState
 import com.Lia.assistant.license.AccessKeyBanner
+import com.Lia.assistant.ui.fx.ZoyaAuraState
+import com.Lia.assistant.ui.fx.ZoyaOverlayScaffold
 import com.Lia.assistant.ui.theme.LocalBottomBarInset
 import com.Lia.assistant.ui.theme.LocalNovaColors
 import com.Lia.assistant.ui.theme.LocalNovaReducedMotion
 import com.Lia.assistant.ui.theme.NovaRadii
 import com.Lia.assistant.ui.theme.NovaSpacing
 import com.Lia.assistant.ui.theme.depthSurface
+import com.Lia.assistant.voice.AppLockPolicyController
 import com.Lia.assistant.voice.IdentityResponder
+import com.Lia.assistant.voice.NetworkResilience
+import com.Lia.assistant.voice.OfflineMessageQueue
+import com.Lia.assistant.voice.OfflineSearchQueue
 import com.Lia.assistant.voice.VoiceSessionManager
+import kotlinx.coroutines.delay
 import kotlin.math.sin
 
 @Composable
@@ -103,6 +106,7 @@ fun HomeScreen(
     onOpenProfile: () -> Unit,
     onOpenQuickActions: () -> Unit
 ) {
+    val context = LocalContext.current
     val colors = LocalNovaColors.current
     val reducedMotion = LocalNovaReducedMotion.current
     val bottomBarInset = LocalBottomBarInset.current
@@ -110,6 +114,24 @@ fun HomeScreen(
     val amplitude by VoiceSessionManager.amplitude.collectAsStateWithLifecycle()
 
     var askInput by remember { mutableStateOf("") }
+    var signalBars by remember { mutableStateOf(NetworkResilience.signalBars(context)) }
+    var isOfflineQueued by remember {
+        mutableStateOf(
+            OfflineMessageQueue.pendingCount(context) + OfflineSearchQueue.pendingCount(context) > 0
+        )
+    }
+    var isLocked by remember { mutableStateOf(AppLockPolicyController.isSensitiveLockActive(context)) }
+
+    LaunchedEffect(context) {
+        while (true) {
+            signalBars = NetworkResilience.signalBars(context)
+            isOfflineQueued = OfflineMessageQueue.pendingCount(context) +
+                OfflineSearchQueue.pendingCount(context) > 0
+            isLocked = AppLockPolicyController.isSensitiveLockActive(context)
+            delay(3_000L)
+        }
+    }
+
     val displayUserName = appState.userName.ifBlank { IdentityResponder.DEFAULT_OWNER_NAME }
 
     val pulseAlpha = if (reducedMotion) {
@@ -127,8 +149,8 @@ fun HomeScreen(
 
     val ringEndColor by animateColorAsState(
         targetValue = when (orbState) {
-            NovaOrbState.LISTENING -> colors.lagoon
-            NovaOrbState.SPEAKING -> colors.accentSecondary
+            NovaOrbState.LISTENING -> Color(0xFF22D3EE)
+            NovaOrbState.SPEAKING -> Color(0xFF00E5FF)
             NovaOrbState.ERROR -> colors.error
             else -> colors.accentSecondary
         },
@@ -136,9 +158,8 @@ fun HomeScreen(
         label = "homeRingColor"
     )
 
-    val bgPrimary = colors.background
-    val bgTop = colors.backgroundGradientTop
-    val purpleGlow = colors.accent
+    val bgPrimary = Color(0xFF070B14)
+    val purpleGlow = Color(0xFF7C4DFF)
     val pinkGlow = ringEndColor
 
     fun submitAskBar() {
@@ -147,51 +168,68 @@ fun HomeScreen(
         onOpenChat(trimmed.ifEmpty { null })
     }
 
-    BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(bgPrimary)
+    val auraState = when {
+        isOfflineQueued || signalBars == 0 -> ZoyaAuraState.OFFLINE_QUEUED
+        orbState == NovaOrbState.SPEAKING -> ZoyaAuraState.SPEAKING
+        orbState == NovaOrbState.LISTENING || orbState == NovaOrbState.CONNECTING || orbState == NovaOrbState.THINKING ->
+            ZoyaAuraState.LISTENING
+        else -> ZoyaAuraState.IDLE
+    }
+
+    ZoyaOverlayScaffold(
+        auraState = auraState,
+        signalBars = signalBars,
+        isOfflineQueued = isOfflineQueued,
+        isLocked = isLocked,
+        assistantLabel = appState.assistantName.ifBlank { "Zoya" },
+        trailingActions = {
+            IconButton(
+                onClick = onOpenQuickActions,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.06f))
+                    .border(BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)), CircleShape)
+                    .testTag("home_quick_actions_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Bolt,
+                    contentDescription = "Quick Actions",
+                    tint = Color.White,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            IconButton(
+                onClick = onOpenProfile,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.06f))
+                    .border(BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)), CircleShape)
+                    .testTag("home_profile_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Person,
+                    contentDescription = "Profile",
+                    tint = Color.White,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
     ) {
-        // Full-screen unmodified user photo spanning edge-to-edge from top to bottom
-        Image(
-            painter = painterResource(id = R.drawable.user_hero_photo),
-            contentDescription = "$displayUserName's photo",
-            contentScale = ContentScale.Crop,
-            alignment = Alignment.Center,
-            modifier = Modifier.fillMaxSize()
-        )
-
-        // Soft purple/pink atmospheric scrim so the full photo shows top-to-bottom while keeping UI crisp
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
-                    Brush.verticalGradient(
-                        0f to Color(0xFF0A0618).copy(alpha = 0.56f),
-                        0.28f to Color.Transparent,
-                        0.55f to purpleGlow.copy(alpha = 0.18f),
-                        0.78f to bgPrimary.copy(alpha = 0.44f),
-                        1f to bgPrimary.copy(alpha = 0.68f)
+                    Brush.radialGradient(
+                        colors = listOf(
+                            Color(0xFF10192E),
+                            bgPrimary,
+                            bgPrimary
+                        )
                     )
                 )
-        )
-
-        // Subtle side vignette melting edges into purple/pink glow
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.horizontalGradient(
-                        0f to purpleGlow.copy(alpha = 0.26f),
-                        0.20f to Color.Transparent,
-                        0.80f to Color.Transparent,
-                        1f to pinkGlow.copy(alpha = 0.22f)
-                    )
-                )
-        )
-
-        val heroHeight = (maxHeight * 0.44f).coerceIn(270.dp, 400.dp)
-        val micOuterSize = (maxWidth * 0.34f).coerceIn(124.dp, 148.dp)
+        ) {
+            val heroHeight = (maxHeight * 0.36f).coerceIn(200.dp, 310.dp)
+            val micOuterSize = (maxWidth * 0.34f).coerceIn(124.dp, 148.dp)
 
         Column(
             modifier = Modifier
@@ -301,79 +339,35 @@ fun HomeScreen(
                         )
                     }
 
-                    // Overlay header: User's name + short welcome message + Quick Actions / Profile buttons
-                    Row(
+                    // Clean spacious greeting without static photo clutter
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .statusBarsPadding()
-                            .padding(horizontal = NovaSpacing.lg, vertical = NovaSpacing.md),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.Top
+                            .padding(horizontal = NovaSpacing.sm, vertical = NovaSpacing.md),
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Hi, $displayUserName",
-                                style = MaterialTheme.typography.headlineMedium.copy(
-                                    fontWeight = FontWeight.Bold,
-                                    shadow = Shadow(
-                                        color = Color.Black.copy(alpha = 0.72f),
-                                        offset = Offset(0f, 2f),
-                                        blurRadius = 10f
-                                    )
-                                ),
-                                color = Color.White,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                text = "आज क्या करना है? मैं हूँ ना",
-                                style = MaterialTheme.typography.bodyMedium.copy(
-                                    fontWeight = FontWeight.Medium,
-                                    shadow = Shadow(
-                                        color = Color.Black.copy(alpha = 0.78f),
-                                        offset = Offset(0f, 2f),
-                                        blurRadius = 8f
-                                    )
-                                ),
-                                color = Color.White.copy(alpha = 0.94f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Spacer(Modifier.width(NovaSpacing.sm))
-                        Row(horizontalArrangement = Arrangement.spacedBy(NovaSpacing.xs)) {
-                            IconButton(
-                                onClick = onOpenQuickActions,
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(Color.Black.copy(alpha = 0.36f))
-                                    .border(BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)), CircleShape)
-                                    .testTag("home_quick_actions_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Bolt,
-                                    contentDescription = "Quick Actions",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                            IconButton(
-                                onClick = onOpenProfile,
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(Color.Black.copy(alpha = 0.36f))
-                                    .border(BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)), CircleShape)
-                                    .testTag("home_profile_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Person,
-                                    contentDescription = "Profile",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
+                        Spacer(Modifier.height(NovaSpacing.md))
+                        Text(
+                            text = "Hi, $displayUserName",
+                            style = MaterialTheme.typography.headlineMedium.copy(
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = "हाँ, बोलिए क्या काम है? क्या-क्या करना चाहते हैं?",
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontWeight = FontWeight.Medium
+                            ),
+                            color = Color(0xFF94A3B8),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center
+                        )
                     }
                 }
 
@@ -613,6 +607,7 @@ fun HomeScreen(
 
                 Spacer(Modifier.height(NovaSpacing.sm))
             }
+        }
         }
     }
 }

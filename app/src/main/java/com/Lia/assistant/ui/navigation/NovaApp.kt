@@ -37,6 +37,7 @@ import com.Lia.assistant.ui.screens.settings.PrivacyScreen
 import com.Lia.assistant.ui.screens.settings.ProfileScreen
 import com.Lia.assistant.ui.screens.settings.SettingsScreen
 import com.Lia.assistant.ui.screens.voice.VoiceScreen
+import com.Lia.assistant.ui.fx.ListeningEdgeGlowBorder
 import com.Lia.assistant.ui.theme.LocalBottomBarInset
 import com.Lia.assistant.voice.PromptDeliveryController
 import com.Lia.assistant.voice.VoiceSessionManager
@@ -68,6 +69,7 @@ fun NovaApp(appState: NovaAppState) {
     val currentRoute = backStack?.destination?.route?.substringBefore("?")
 
     val orbState by VoiceSessionManager.state.collectAsStateWithLifecycle()
+    val voiceActive by VoiceSessionManager.isActive.collectAsStateWithLifecycle()
     val amplitude by VoiceSessionManager.amplitude.collectAsStateWithLifecycle()
     val pendingOpenForge by ForgeController.pendingOpen.collectAsStateWithLifecycle()
     val pendingPrompt by PromptDeliveryController.pending.collectAsStateWithLifecycle()
@@ -298,6 +300,14 @@ fun NovaApp(appState: NovaAppState) {
                         navController.navigate(LiaRoutes.VOICE) { launchSingleTop = true }
                     },
                     modifier = Modifier.align(Alignment.BottomCenter)
+                )
+            }
+
+            if (voiceActive && currentRoute != LiaRoutes.VOICE) {
+                ListeningEdgeGlowBorder(
+                    state = orbState,
+                    active = true,
+                    amplitude = amplitude
                 )
             }
         }

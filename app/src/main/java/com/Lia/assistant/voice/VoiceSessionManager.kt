@@ -3,6 +3,7 @@ package com.Lia.assistant.voice
 import android.content.Context
 import com.Lia.assistant.action.ActionExecutor
 import com.Lia.assistant.action.DeviceControlHelper
+import com.Lia.assistant.action.IncomingCallAnnouncer
 import com.Lia.assistant.action.InstalledAppLabelCache
 import com.Lia.assistant.data.ApiKeyStore
 import com.Lia.assistant.data.DetectedLanguage
@@ -141,6 +142,26 @@ object VoiceSessionManager {
         micStartedForEpoch = -1L
 
         syncPickupDetector(ctx)
+        IncomingCallAnnouncer.start(ctx) { callerLabel ->
+            if (!_isActive.value || QuietModeController.isSilencedNow()) return@start
+            val ownerName = NovaPreferences.getString(
+                ctx,
+                NovaPreferences.Keys.USER_NAME,
+                IdentityResponder.DEFAULT_OWNER_NAME
+            ).ifBlank { IdentityResponder.DEFAULT_OWNER_NAME }
+            val ownerHindi = IdentityResponder.hindiDisplayName(ownerName, "Jitendra", "जितेंद्र")
+            val announcement = ZoyaCallHelper.formatAnnouncement(
+                template = "$ownerHindi, {caller_name} का फ़ोन आ रहा है।",
+                callerDisplayName = callerLabel,
+                phoneE164 = null
+            )
+            liveClient?.sendClientTextTurn(
+                "Incoming call alert right now from: $callerLabel. Announce loudly and clearly in Hindi: " +
+                    "\"$announcement\" Ask if they want to take it. " +
+                    "If the caller later asks for money, bank details, OTP, or password, give nothing and warn immediately. " +
+                    "Note honestly if asked that you cannot inject voice directly inside a cellular phone call on Android."
+            )
+        }
 
         InstalledAppLabelCache.prewarm(ctx)
 
@@ -235,10 +256,17 @@ object VoiceSessionManager {
                 ownerHindi
             )
 
+            val offlineCount = OfflineMessageQueue.pendingCount(ctx)
+            val offlineNote = if (offlineCount > 0) {
+                "Offline queue note: $offlineCount WhatsApp message(s) are queued waiting for confirmation/send when online."
+            } else null
+
             val recap = listOfNotNull(
                 resumeNote,
                 if (isResuming) memory.recap() else null,
                 familyNote,
+                AppLockPolicyController.statusNote(ctx),
+                offlineNote,
                 batteryHint,
                 cameraHint
             ).joinToString("\n").takeIf { it.isNotBlank() }
@@ -253,7 +281,9 @@ object VoiceSessionManager {
                 speechSpeed = speechSpeed
             )
 
-            val apiKey = ApiKeyStore.getKey(ctx)
+            val apiKeyRaw = ApiKeyStore.getKey(ctx)
+            val apiKey = com.Lia.assistant.data.ApiBudgetManager.selectHealthyKeys(apiKeyRaw).firstOrNull()
+                ?: apiKeyRaw
             val client = GeminiLiveClient(
                 apiKey = apiKey,
                 listener = createListener(ctx, epoch, assistantName)
@@ -272,6 +302,7 @@ object VoiceSessionManager {
 
         override fun onSetupComplete() {
             if (!isCurrent()) return
+            LocalTtsFallback.stop()
             reconnectAttempts = 0
             _lastError.value = null
             _state.value = NovaOrbState.LISTENING
@@ -564,6 +595,7 @@ object VoiceSessionManager {
 
         override fun onInterrupted() {
             if (!isCurrent()) return
+            LocalTtsFallback.stop()
             audioIO?.flushPlayback()
             finishPlaybackTurn(assistantName)
         }
@@ -571,6 +603,11 @@ object VoiceSessionManager {
         override fun onError(message: String) {
             if (!isCurrent()) return
             _lastError.value = message
+            if (!NetworkResilience.isOnline(ctx) && !QuietModeController.isSilencedNow()) {
+                val fallbackMsg = "नेटवर्क कमज़ोर है। मैसेज और सर्च सुरक्षित क़तार में हैं।"
+                _lastAssistantTranscript.value = fallbackMsg
+                LocalTtsFallback.speak(ctx, fallbackMsg)
+            }
             scheduleReconnect(ctx)
         }
 
@@ -615,13 +652,17 @@ object VoiceSessionManager {
                     val msg = "Connection lost - tap Stop and reopen Voice Mode"
                     _lastError.value = msg
                     _statusText.value = msg
+                    if (!QuietModeController.isSilencedNow()) {
+                        LocalTtsFallback.speak(ctx, "कनेक्शन टूट गया है। कृपया दोबारा चालू करें।")
+                    }
                     return@withLock
                 }
                 latencyTracker.incrementReconnect()
                 _state.value = NovaOrbState.CONNECTING
                 _statusText.value = "Reconnecting ($reconnectAttempts/$MAX_RECONNECT_ATTEMPTS)..."
+                val backoffMs = NetworkResilience.exponentialBackoffMs(reconnectAttempts, RECONNECT_DELAY_MS)
                 reconnectJob = scope.launch {
-                    delay(RECONNECT_DELAY_MS)
+                    delay(backoffMs)
                     if (_isActive.value) {
                         connectSession(ctx, isResuming = true)
                     }
@@ -758,6 +799,8 @@ object VoiceSessionManager {
         FamilyGreetingController.reset()
         pickupDetector?.stop()
         pickupDetector = null
+        appContext?.let { IncomingCallAnnouncer.stop(it) }
+        LocalTtsFallback.stop()
         LiveCameraController.stop()
         isPlayingTurn = false
         micStartedForEpoch = -1L
@@ -802,6 +845,18 @@ object VoiceSessionManager {
                     IdentityResponder.DEFAULT_OWNER_NAME
                 ).ifBlank { IdentityResponder.DEFAULT_OWNER_NAME }
                 val ownerHindi = IdentityResponder.hindiDisplayName(ownerName, "Jitendra", "जितेंद्र")
+                if (AppGuardController.isIntrusionPolicyEnabled(ctx) ||
+                    AppLockPolicyController.isSensitiveLockActive(ctx)
+                ) {
+                    AppGuardController.logEvent(
+                        context = ctx,
+                        triggerSource = GuardTriggerSource.ACCELEROMETER_MOTION,
+                        authStatus = GuardAuthStatus.UNVERIFIED,
+                        target = "device_wake",
+                        status = "identity_prompted",
+                        snapshotRequested = false
+                    )
+                }
                 FamilyGreetingController.markAwaitingIdentity()
                 liveClient?.sendClientTextTurn(FamilyRelationMatcher.buildWhoAreYouPrompt(ownerHindi))
             }

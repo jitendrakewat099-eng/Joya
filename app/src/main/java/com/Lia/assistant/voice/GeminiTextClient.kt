@@ -1,5 +1,6 @@
 package com.Lia.assistant.voice
 
+import com.Lia.assistant.data.ApiBudgetManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -23,8 +24,9 @@ object GeminiTextClient {
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
 
     internal val httpClient: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
+        .callTimeout(30, TimeUnit.SECONDS)
         .build()
 
     @Volatile
@@ -98,16 +100,20 @@ object GeminiTextClient {
         systemInstruction: String,
         history: List<ChatTurn>
     ): ChatReplyResult = withContext(Dispatchers.IO) {
-        val cleanKey = apiKey.trim()
-        if (cleanKey.isEmpty()) {
+        val healthyKeys = ApiBudgetManager.selectHealthyKeys(apiKey)
+        if (healthyKeys.isEmpty()) {
             return@withContext ChatReplyResult.Error("Add your Gemini API key in Settings first.")
         }
         if (history.isEmpty()) {
             return@withContext ChatReplyResult.Error("Type a message first.")
         }
 
-        val model = resolveModel(cleanKey).getOrElse { err ->
-            return@withContext ChatReplyResult.Error(err.message ?: "Couldn't reach Gemini.")
+        val lastUserPrompt = history.lastOrNull { it.isUser }?.text?.trim().orEmpty()
+        val canUseCache = history.count { it.isUser } == 1 || ApiBudgetManager.tokenize(lastUserPrompt).size >= 4
+        if (canUseCache) {
+            ApiBudgetManager.getCachedReply(lastUserPrompt)?.let { (cachedText, cachedModel) ->
+                return@withContext ChatReplyResult.Success(cachedText, cachedModel)
+            }
         }
 
         val contents = normalizeContents(history)
@@ -115,46 +121,61 @@ object GeminiTextClient {
             return@withContext ChatReplyResult.Error("Type a message first.")
         }
 
-        val payload = JSONObject()
-            .put(
-                "systemInstruction",
-                JSONObject().put(
-                    "parts",
-                    JSONArray().put(JSONObject().put("text", systemInstruction))
+        var lastError = "Couldn't reach Gemini. Check your connection and try again."
+        for (candidateKey in healthyKeys) {
+            val model = resolveModel(candidateKey).getOrElse { err ->
+                lastError = err.message ?: lastError
+                continue
+            }
+
+            val payload = JSONObject()
+                .put(
+                    "systemInstruction",
+                    JSONObject().put(
+                        "parts",
+                        JSONArray().put(JSONObject().put("text", systemInstruction))
+                    )
                 )
-            )
-            .put("contents", contents)
+                .put("contents", contents)
 
-        val request = Request.Builder()
-            .url("$BASE_URL/models/$model:generateContent")
-            .header("x-goog-api-key", cleanKey)
-            .post(payload.toString().toRequestBody(JSON_MEDIA))
-            .build()
+            val request = Request.Builder()
+                .url("$BASE_URL/models/$model:generateContent")
+                .header("x-goog-api-key", candidateKey)
+                .post(payload.toString().toRequestBody(JSON_MEDIA))
+                .build()
 
-        try {
-            httpClient.newCall(request).execute().use { response ->
-                val bodyStr = response.body?.string().orEmpty()
-                if (!response.isSuccessful) {
-                    val reason = parseApiErrorReason(bodyStr)
-                    return@withContext ChatReplyResult.Error(
-                        when (response.code) {
+            try {
+                httpClient.newCall(request).execute().use { response ->
+                    val bodyStr = response.body?.string().orEmpty()
+                    if (!response.isSuccessful) {
+                        ApiBudgetManager.markKeyError(candidateKey, response.code)
+                        val reason = parseApiErrorReason(bodyStr)
+                        lastError = when (response.code) {
                             401, 403 -> "Invalid Gemini API key (HTTP ${response.code})."
-                            429 -> "Rate limit reached. Please wait a moment and retry."
+                            429 -> "Rate limit reached. Trying next key or retry shortly."
                             503 -> "Gemini is busy right now. Try again shortly."
                             else -> "Gemini error (HTTP ${response.code}): $reason"
                         }
-                    )
+                        if (response.code == 429 || response.code in 500..599) {
+                            return@use
+                        }
+                        return@withContext ChatReplyResult.Error(lastError)
+                    }
+                    val text = extractReplyText(bodyStr)
+                    if (text.isNullOrBlank()) {
+                        return@withContext ChatReplyResult.Error("Gemini returned an empty or filtered reply.")
+                    }
+                    val trimmed = text.trim()
+                    if (canUseCache) {
+                        ApiBudgetManager.putCachedReply(lastUserPrompt, trimmed, model)
+                    }
+                    return@withContext ChatReplyResult.Success(trimmed, model)
                 }
-                val text = extractReplyText(bodyStr)
-                if (text.isNullOrBlank()) {
-                    ChatReplyResult.Error("Gemini returned an empty or filtered reply.")
-                } else {
-                    ChatReplyResult.Success(text.trim(), model)
-                }
+            } catch (_: IOException) {
+                lastError = "Couldn't reach Gemini. Check your connection and try again."
             }
-        } catch (_: IOException) {
-            ChatReplyResult.Error("Couldn't reach Gemini. Check your connection and try again.")
         }
+        ChatReplyResult.Error(lastError)
     }
 
     internal fun extractReplyText(rawJson: String): String? {

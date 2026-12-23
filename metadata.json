@@ -1,5 +1,5 @@
 {
-  "name": "Joya",
+  "name": "Zoya",
   "description": "Voice-first personal AI companion with Hindi, Hinglish, and English Gemini Live conversation, 10 personalities, 3D orb UI, Website Forge, and direct/play flavors.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]

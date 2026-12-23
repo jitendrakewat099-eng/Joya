@@ -7,7 +7,7 @@ import java.util.Locale
  */
 object IdentityResponder {
     const val DEFAULT_OWNER_NAME = "Jitendra"
-    const val DEFAULT_ASSISTANT_NAME = "Joya"
+    const val DEFAULT_ASSISTANT_NAME = "Zoya"
 
     private val creatorPatterns = listOf(
         // Hindi (Devanagari)
@@ -145,6 +145,7 @@ object IdentityResponder {
             clean.isEmpty() -> defaultHindi
             clean.equals(defaultEnglish, ignoreCase = true) -> defaultHindi
             clean.equals(defaultHindi, ignoreCase = true) -> defaultHindi
+            defaultHindi == "जोया" && (clean.equals("Joya", ignoreCase = true) || clean.equals("Zoya", ignoreCase = true)) -> "जोया"
             else -> clean
         }
     }

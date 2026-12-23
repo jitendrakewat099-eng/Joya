@@ -3,12 +3,19 @@ package com.Lia.assistant
 import com.Lia.assistant.action.AppLauncher
 import com.Lia.assistant.action.ContactResolver
 import com.Lia.assistant.action.DeviceControlHelper
+import com.Lia.assistant.data.ApiBudgetManager
 import com.Lia.assistant.data.ApiKeyExpiryPolicy
 import com.Lia.assistant.data.DetectedLanguage
 import com.Lia.assistant.data.LanguagePreference
 import com.Lia.assistant.data.Personality
 import com.Lia.assistant.data.PersonalityRepository
 import com.Lia.assistant.data.VoiceOption
+import com.Lia.assistant.voice.AppGuardEngine
+import com.Lia.assistant.voice.AppLockAction
+import com.Lia.assistant.voice.AppLockPolicyEngine
+import com.Lia.assistant.voice.GuardAction
+import com.Lia.assistant.voice.GuardAuthStatus
+import com.Lia.assistant.voice.GuardTriggerSource
 import com.Lia.assistant.voice.CameraCommandParser
 import com.Lia.assistant.voice.CameraVoiceCommand
 import com.Lia.assistant.voice.ChatPromptBuilder
@@ -19,15 +26,25 @@ import com.Lia.assistant.voice.FamilyRelation
 import com.Lia.assistant.voice.FamilyRelationMatcher
 import com.Lia.assistant.voice.GeminiTextClient
 import com.Lia.assistant.voice.IdentityResponder
+import com.Lia.assistant.voice.IncomingMediaType
+import com.Lia.assistant.voice.IncomingMessageClassifier
 import com.Lia.assistant.voice.LanguageDetector
 import com.Lia.assistant.voice.LiveAudioIO
+import com.Lia.assistant.voice.NetworkResilience
+import com.Lia.assistant.voice.OfflineMessageQueue
+import com.Lia.assistant.voice.OfflineSearchQueue
 import com.Lia.assistant.voice.PersonalityPromptBuilder
 import com.Lia.assistant.voice.PromptDeliveryController
+import com.Lia.assistant.voice.QueuedWebSearch
+import com.Lia.assistant.voice.QueuedWhatsAppMessage
 import com.Lia.assistant.voice.QuietEndReason
 import com.Lia.assistant.voice.QuietModeController
 import com.Lia.assistant.voice.QuietPhase
+import com.Lia.assistant.voice.SpeakerClaim
 import com.Lia.assistant.voice.ToolCallDeduplicator
 import com.Lia.assistant.voice.VoiceLatencyTracker
+import com.Lia.assistant.voice.WebSearchService
+import com.Lia.assistant.voice.ZoyaCallHelper
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -519,5 +536,317 @@ class VoiceAndBrainTest {
             userName = "Jitendra"
         )
         assertTrue(voicePrompt.contains("Family & phone pickup greeting rule"))
+    }
+
+    @Test
+    fun incomingMessageClassifier_detectsAppsMediaAndSensitivity() {
+        assertEquals("WhatsApp", IncomingMessageClassifier.appLabelForPackage("com.whatsapp"))
+        assertEquals("Instagram", IncomingMessageClassifier.appLabelForPackage("com.instagram.android"))
+        assertEquals("Messenger", IncomingMessageClassifier.appLabelForPackage("com.facebook.orca"))
+        assertEquals("Telegram", IncomingMessageClassifier.appLabelForPackage("org.telegram.messenger"))
+        assertEquals("SMS", IncomingMessageClassifier.appLabelForPackage("com.google.android.apps.messaging"))
+        assertNull(IncomingMessageClassifier.appLabelForPackage("com.android.settings"))
+
+        assertEquals(IncomingMediaType.PHOTO, IncomingMessageClassifier.detectMediaType("📷 Photo"))
+        assertEquals(IncomingMediaType.VIDEO, IncomingMessageClassifier.detectMediaType("Video message"))
+        assertEquals(IncomingMediaType.VOICE_NOTE, IncomingMessageClassifier.detectMediaType("🎤 Voice message (0:12)"))
+        assertEquals(IncomingMediaType.TEXT, IncomingMessageClassifier.detectMediaType("कल मिलते हैं"))
+
+        assertTrue(IncomingMessageClassifier.isSensitiveMessage("आपका OTP 482910 है"))
+        assertTrue(IncomingMessageClassifier.isSensitiveMessage("Send ₹500 on UPI please"))
+        assertTrue(IncomingMessageClassifier.isSensitiveMessage("Share your bank password"))
+        assertFalse(IncomingMessageClassifier.isSensitiveMessage("शाम को चाय पीते हैं"))
+    }
+
+    @Test
+    fun zoyaSchemaModules_enforceLocksBackoffQueueAndFormatting() {
+        // Default Zoya brand name & Hindi directive mapping for both Zoya and legacy Joya
+        assertEquals("Zoya", IdentityResponder.DEFAULT_ASSISTANT_NAME)
+        val zoyaPrompt = PersonalityPromptBuilder.build(
+            personality = Personality.FRIENDLY,
+            language = LanguagePreference.HINDI,
+            assistantName = "Zoya",
+            userName = "Jitendra"
+        )
+        assertTrue(zoyaPrompt.contains("तुम जोया हो, जितेंद्र की अपनी असिस्टेंट।"))
+        assertTrue(zoyaPrompt.contains("हाँ, बोलिए क्या काम है? क्या-क्या करना चाहते हैं?"))
+        assertTrue(zoyaPrompt.contains("set_app_lock_policy"))
+        assertTrue(zoyaPrompt.contains("send_whatsapp_message"))
+        assertTrue(zoyaPrompt.contains("announce_incoming_call"))
+        assertTrue(zoyaPrompt.contains("fallback_if_offline"))
+
+        // App-lock policy: owner passphrase required & gallery excluded from friend access
+        assertTrue(AppLockPolicyEngine.matchesOwnerPassphrase("मैं जितेंद्र हूँ"))
+        assertTrue(AppLockPolicyEngine.matchesOwnerPassphrase("main jitendra hoon"))
+        assertFalse(AppLockPolicyEngine.matchesOwnerPassphrase("मैं राहुल हूँ"))
+
+        val denied = AppLockPolicyEngine.evaluate(
+            currentLocked = AppLockPolicyEngine.DEFAULT_LOCKED_PACKAGES,
+            action = AppLockAction.UNLOCK_FOR_OWNER,
+            targetPackages = listOf("com.whatsapp"),
+            claimedIdentity = SpeakerClaim.UNKNOWN,
+            phraseUsed = "hello",
+            confidenceScore = 0.2,
+            durationMinutes = 15,
+            friendApproved = false,
+            nowMs = 1_000L
+        )
+        assertFalse(denied.allowed)
+        assertTrue(denied.authRequired)
+
+        val unlocked = AppLockPolicyEngine.evaluate(
+            currentLocked = AppLockPolicyEngine.DEFAULT_LOCKED_PACKAGES,
+            action = AppLockAction.UNLOCK_FOR_OWNER,
+            targetPackages = listOf("com.whatsapp"),
+            claimedIdentity = SpeakerClaim.JITENDRA,
+            phraseUsed = "मैं जितेंद्र हूँ",
+            confidenceScore = 0.9,
+            durationMinutes = 10,
+            friendApproved = false,
+            nowMs = 1_000L
+        )
+        assertTrue(unlocked.allowed)
+        assertFalse(AppLockPolicyEngine.isPackageLocked("com.whatsapp", unlocked.lockedPackages, unlocked.unlockedUntilMs, 2_000L))
+        // After expiry it re-locks automatically
+        assertTrue(AppLockPolicyEngine.isPackageLocked("com.whatsapp", unlocked.lockedPackages, unlocked.unlockedUntilMs, 1_000L + 10 * 60_000L))
+
+        val friendGalleryDenied = AppLockPolicyEngine.evaluate(
+            currentLocked = AppLockPolicyEngine.DEFAULT_LOCKED_PACKAGES,
+            action = AppLockAction.GRANT_FRIEND_ACCESS,
+            targetPackages = listOf("com.android.gallery3d"),
+            claimedIdentity = SpeakerClaim.FRIEND,
+            phraseUsed = "",
+            confidenceScore = 0.8,
+            durationMinutes = 5,
+            friendApproved = true,
+            nowMs = 1_000L
+        )
+        assertFalse(friendGalleryDenied.allowed)
+
+        // Exponential backoff capped at 15s
+        assertEquals(1_200L, NetworkResilience.exponentialBackoffMs(1))
+        assertEquals(2_400L, NetworkResilience.exponentialBackoffMs(2))
+        assertEquals(4_800L, NetworkResilience.exponentialBackoffMs(3))
+        assertEquals(15_000L, NetworkResilience.exponentialBackoffMs(6))
+
+        // Offline WhatsApp queue round-trip
+        val raw = OfflineMessageQueue.serialize(
+            listOf(
+                QueuedWhatsAppMessage("id1", "Rahul", "+919800000001", "पहुँच रहा हूँ", "hi", 100L)
+            )
+        )
+        val parsed = OfflineMessageQueue.parseList(raw)
+        assertEquals(1, parsed.size)
+        assertEquals("Rahul", parsed[0].recipientName)
+        assertEquals("पहुँच रहा हूँ", parsed[0].messageText)
+
+        // Incoming call template formatting & structured action block
+        assertEquals(
+            "जितेंद्र, राहुल का फ़ोन आ रहा है।",
+            ZoyaCallHelper.formatAnnouncement(ZoyaCallHelper.DEFAULT_TEMPLATE, "राहुल", "+919800000001")
+        )
+        val block = ZoyaCallHelper.buildActionBlock("WhatsApp", "send_whatsapp_message", "Rahul", false, "queued")
+        assertEquals("WhatsApp", block.getString("app"))
+        assertEquals("queued", block.getString("fallback_if_offline"))
+    }
+
+    @Test
+    fun webSearchAndBreakdown_parseCacheQueueAndRules() {
+        // RSSI dBm -> 0..4 signal bars
+        assertEquals(4, NetworkResilience.dbmToBars(-55))
+        assertEquals(3, NetworkResilience.dbmToBars(-70))
+        assertEquals(2, NetworkResilience.dbmToBars(-85))
+        assertEquals(1, NetworkResilience.dbmToBars(-100))
+        assertEquals(0, NetworkResilience.dbmToBars(-120))
+
+        // DuckDuckGo parser
+        val ddgSample = """
+            {"Heading":"Kotlin","AbstractText":"Kotlin is a modern language.","AbstractURL":"https://kotlinlang.org","RelatedTopics":[{"Text":"Android - Official OS","FirstURL":"https://android.com"}]}
+        """.trimIndent()
+        val ddgResults = WebSearchService.parseDuckDuckGoJson(ddgSample, 5)
+        assertEquals(2, ddgResults.size)
+        assertEquals("Kotlin", ddgResults[0].title)
+        assertEquals("DuckDuckGo", ddgResults[0].source)
+
+        // Wikipedia parser strips HTML tags
+        val wikiSample = """
+            {"query":{"search":[{"title":"Solar System","snippet":"The <span class=\"searchmatch\">Solar</span> System is gravitationally bound."}]}}
+        """.trimIndent()
+        val wikiResults = WebSearchService.parseWikipediaJson(wikiSample, "en", 5)
+        assertEquals(1, wikiResults.size)
+        assertEquals("The Solar System is gravitationally bound.", wikiResults[0].snippet)
+        assertTrue(wikiResults[0].url.contains("Solar_System"))
+
+        // Offline search queue serialization round-trip
+        val sqRaw = OfflineSearchQueue.serialize(
+            listOf(QueuedWebSearch("s1", "ISRO Gaganyaan", "hi", "recent", 5, 500L))
+        )
+        val sqParsed = OfflineSearchQueue.parseList(sqRaw)
+        assertEquals(1, sqParsed.size)
+        assertEquals("ISRO Gaganyaan", sqParsed[0].query)
+        assertEquals("recent", sqParsed[0].freshness)
+
+        // Prompt includes Full Object Breakdown, Unlimited Prompt Engine & web_search
+        val prompt = PersonalityPromptBuilder.build(
+            personality = Personality.NORMAL,
+            language = LanguagePreference.HINDI,
+            assistantName = "Zoya",
+            userName = "Jitendra"
+        )
+        assertTrue(prompt.contains("Full object & topic breakdown"))
+        assertTrue(prompt.contains("Key Parts & Specs"))
+        assertTrue(prompt.contains("Unlimited prompt engine"))
+        assertTrue(prompt.contains("ये प्रॉम्प्ट बनाओ"))
+        assertTrue(prompt.contains("web_search"))
+    }
+
+    @Test
+    fun apiBudgetManager_cachesRotatesKeysAndExplainsClearly() {
+        ApiBudgetManager.clearAllForTesting()
+        ApiBudgetManager.putCachedReply(
+            prompt = "भारत की राजधानी कौन सी है?",
+            reply = "भारत की राजधानी नई दिल्ली है।",
+            model = "gemini-flash",
+            nowMs = 1_000L
+        )
+        // Exact match hit
+        val exact = ApiBudgetManager.getCachedReply("भारत की राजधानी कौन सी है", nowMs = 2_000L)
+        assertNotNull(exact)
+        assertEquals("भारत की राजधानी नई दिल्ली है।", exact!!.first)
+        assertTrue(exact.second.contains("cached"))
+
+        // Semantic token-overlap match hit
+        val near = ApiBudgetManager.getCachedReply("भारत की राजधानी कौन सी है?", nowMs = 3_000L)
+        assertNotNull(near)
+
+        // Multi-key rotation skips 429-cooled key
+        val pool = "keyA, keyB\nkeyC"
+        assertEquals(listOf("keyA", "keyB", "keyC"), ApiBudgetManager.parseKeyPool(pool))
+        ApiBudgetManager.markKeyError("keyA", 429, nowMs = 10_000L)
+        assertEquals(listOf("keyB", "keyC"), ApiBudgetManager.selectHealthyKeys(pool, nowMs = 20_000L))
+        // After cooldown expires, keyA returns
+        assertEquals(listOf("keyA", "keyB", "keyC"), ApiBudgetManager.selectHealthyKeys(pool, nowMs = 80_000L))
+
+        // Context compression caps length cleanly
+        val compressed = ApiBudgetManager.compressContextChars("a".repeat(2000), maxChars = 1400)
+        assertEquals(1400, compressed.length)
+
+        // Prompt includes Explain Clearly, No Stuttering & 4-5 day budget rules
+        val prompt = PersonalityPromptBuilder.build(
+            personality = Personality.FRIENDLY,
+            language = LanguagePreference.HINDI,
+            assistantName = "Zoya",
+            userName = "Jitendra"
+        )
+        assertTrue(prompt.contains("Explain clearly"))
+        assertTrue(prompt.contains("Response & voice quality"))
+        assertTrue(prompt.contains("4–5 day runtime & API budget discipline"))
+    }
+
+    @Test
+    fun appGuardEngine_enforcesHomeRedactsMetadataAndGatesSnapshot() {
+        assertTrue(AppGuardEngine.isProtectedPackage("com.whatsapp"))
+        assertTrue(AppGuardEngine.isProtectedPackage("com.android.settings"))
+        assertTrue(AppGuardEngine.isProtectedPackage("com.phonepe.app"))
+        assertTrue(AppGuardEngine.isProtectedPackage("com.mybank.app"))
+        assertFalse(AppGuardEngine.isProtectedPackage("com.example.calculator"))
+
+        // Unverified speaker with hideAppMetadata=true -> blocked, Home redirect, redacted metadata
+        val unverifiedNoPolicy = AppGuardEngine.evaluate(
+            triggerSource = GuardTriggerSource.FOREGROUND_APP_CHANGE,
+            action = GuardAction.FORCE_CLOSE_AND_LOCK,
+            foregroundPackage = "com.whatsapp",
+            hideAppMetadata = true,
+            captureIntruderSnapshot = true,
+            authStatus = GuardAuthStatus.UNVERIFIED,
+            cameraPermissionGranted = true,
+            intrusionPolicyEnabled = false
+        )
+        assertFalse(unverifiedNoPolicy.allowed)
+        assertTrue(unverifiedNoPolicy.enforceHome)
+        assertTrue(unverifiedNoPolicy.redactMetadata)
+        assertEquals("protected_app", unverifiedNoPolicy.displayTarget)
+        assertFalse(unverifiedNoPolicy.shouldCaptureSnapshot)
+
+        // Snapshot skipped if OS camera permission is missing even when policy is enabled
+        val unverifiedNoPerm = AppGuardEngine.evaluate(
+            triggerSource = GuardTriggerSource.TOUCH_WAKE,
+            action = GuardAction.RETURN_HOME_AND_LOCK,
+            foregroundPackage = "com.whatsapp",
+            hideAppMetadata = true,
+            captureIntruderSnapshot = true,
+            authStatus = GuardAuthStatus.UNVERIFIED,
+            cameraPermissionGranted = false,
+            intrusionPolicyEnabled = true
+        )
+        assertFalse(unverifiedNoPerm.shouldCaptureSnapshot)
+
+        // Snapshot allowed ONLY when unverified + permission granted + policy enabled + requested
+        val unverifiedAllowedSnap = AppGuardEngine.evaluate(
+            triggerSource = GuardTriggerSource.CAMERA_INTRUSION,
+            action = GuardAction.FORCE_CLOSE_AND_LOCK,
+            foregroundPackage = "com.whatsapp",
+            hideAppMetadata = true,
+            captureIntruderSnapshot = true,
+            authStatus = GuardAuthStatus.UNVERIFIED,
+            cameraPermissionGranted = true,
+            intrusionPolicyEnabled = true
+        )
+        assertTrue(unverifiedAllowedSnap.shouldCaptureSnapshot)
+
+        // Verified owner gets full access without snapshot or Home redirect
+        val ownerOk = AppGuardEngine.evaluate(
+            triggerSource = GuardTriggerSource.FOREGROUND_APP_CHANGE,
+            action = GuardAction.ALLOW_OWNER,
+            foregroundPackage = "com.android.settings",
+            hideAppMetadata = true,
+            captureIntruderSnapshot = true,
+            authStatus = GuardAuthStatus.VERIFIED_JITENDRA,
+            cameraPermissionGranted = true,
+            intrusionPolicyEnabled = true
+        )
+        assertTrue(ownerOk.allowed)
+        assertFalse(ownerOk.enforceHome)
+        assertFalse(ownerOk.shouldCaptureSnapshot)
+
+        // Approved friend subset allows WhatsApp but blocks Gallery, PhonePe, Settings
+        val friendWa = AppGuardEngine.evaluate(
+            triggerSource = GuardTriggerSource.FOREGROUND_APP_CHANGE,
+            action = GuardAction.ALLOW_FRIEND_SUBSET,
+            foregroundPackage = "com.whatsapp",
+            hideAppMetadata = false,
+            captureIntruderSnapshot = false,
+            authStatus = GuardAuthStatus.APPROVED_FRIEND,
+            cameraPermissionGranted = true,
+            intrusionPolicyEnabled = true
+        )
+        assertTrue(friendWa.allowed)
+
+        for (blockedPkg in listOf("com.android.gallery3d", "com.phonepe.app", "com.android.settings")) {
+            val res = AppGuardEngine.evaluate(
+                triggerSource = GuardTriggerSource.FOREGROUND_APP_CHANGE,
+                action = GuardAction.ALLOW_FRIEND_SUBSET,
+                foregroundPackage = blockedPkg,
+                hideAppMetadata = true,
+                captureIntruderSnapshot = true,
+                authStatus = GuardAuthStatus.APPROVED_FRIEND,
+                cameraPermissionGranted = true,
+                intrusionPolicyEnabled = true
+            )
+            assertFalse(res.allowed)
+            assertTrue(res.enforceHome)
+            assertFalse(res.shouldCaptureSnapshot)
+        }
+
+        // Prompt includes enforce_app_guard & SENSOR & CAMERA INTRUSION GUARD rules
+        val prompt = PersonalityPromptBuilder.build(
+            personality = Personality.NORMAL,
+            language = LanguagePreference.HINDI,
+            assistantName = "Zoya",
+            userName = "Jitendra"
+        )
+        assertTrue(prompt.contains("enforce_app_guard"))
+        assertTrue(prompt.contains("SENSOR & CAMERA INTRUSION GUARD"))
+        assertTrue(prompt.contains("ZERO-APP-ACCESS & INSTANT CLOSE RULE"))
     }
 }

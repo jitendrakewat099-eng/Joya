@@ -96,5 +96,10 @@ object LiaToolCatalog {
                 required = listOf("action")
             )
         )
+        put(ZoyaToolDeclarations.sendWhatsAppMessage())
+        put(ZoyaToolDeclarations.announceIncomingCall())
+        put(ZoyaToolDeclarations.setAppLockPolicy())
+        put(ZoyaToolDeclarations.webSearch())
+        put(ZoyaToolDeclarations.enforceAppGuard())
     }
 }

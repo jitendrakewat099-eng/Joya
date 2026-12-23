@@ -5,7 +5,14 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -57,12 +64,23 @@ import com.Lia.assistant.ui.components.NovaButton
 import com.Lia.assistant.ui.theme.LocalNovaColors
 import com.Lia.assistant.ui.theme.NovaRadii
 import com.Lia.assistant.ui.theme.NovaSpacing
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import com.Lia.assistant.ui.fx.ZoyaAuraState
+import com.Lia.assistant.ui.fx.ZoyaOverlayScaffold
+import com.Lia.assistant.ui.theme.LocalNovaReducedMotion
+import com.Lia.assistant.voice.AppLockPolicyController
 import com.Lia.assistant.voice.LiveCameraController
+import com.Lia.assistant.voice.NetworkResilience
+import com.Lia.assistant.voice.OfflineMessageQueue
+import com.Lia.assistant.voice.OfflineSearchQueue
 import com.Lia.assistant.voice.VoiceForegroundService
 import com.Lia.assistant.voice.VoiceSessionManager
+import kotlinx.coroutines.delay
 
 /**
- * Clean, plain voice screen with zero text overlay and zero glow/lighting effects.
+ * Clean, high-clarity voice screen with animated glowing edge aura and central luminous ring.
+ * No cluttering static photo pasted over the voice UI.
  */
 @Composable
 fun VoiceScreen(
@@ -74,9 +92,11 @@ fun VoiceScreen(
     val colors = LocalNovaColors.current
 
     val orbState by VoiceSessionManager.state.collectAsStateWithLifecycle()
+    val amplitude by VoiceSessionManager.amplitude.collectAsStateWithLifecycle()
     val muted by VoiceSessionManager.muted.collectAsStateWithLifecycle()
     val cameraOn by LiveCameraController.isCameraOn.collectAsStateWithLifecycle()
     val userPausedCamera by LiveCameraController.userPausedCamera.collectAsStateWithLifecycle()
+    val reducedMotion = LocalNovaReducedMotion.current
 
     val lifecycleOwner = LocalLifecycleOwner.current
     var hasMicPermission by remember {
@@ -89,6 +109,23 @@ fun VoiceScreen(
         mutableStateOf(LiveCameraController.hasPermission(context))
     }
     var hasApiKey by remember { mutableStateOf(ApiKeyStore.hasKey(context)) }
+    var signalBars by remember { mutableStateOf(NetworkResilience.signalBars(context)) }
+    var isOfflineQueued by remember {
+        mutableStateOf(
+            OfflineMessageQueue.pendingCount(context) + OfflineSearchQueue.pendingCount(context) > 0
+        )
+    }
+    var isLocked by remember { mutableStateOf(AppLockPolicyController.isSensitiveLockActive(context)) }
+
+    LaunchedEffect(context) {
+        while (true) {
+            signalBars = NetworkResilience.signalBars(context)
+            isOfflineQueued = OfflineMessageQueue.pendingCount(context) +
+                OfflineSearchQueue.pendingCount(context) > 0
+            isLocked = AppLockPolicyController.isSensitiveLockActive(context)
+            delay(3_000L)
+        }
+    }
 
     DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
@@ -151,43 +188,105 @@ fun VoiceScreen(
         }
     }
 
-    val ringColor = when {
-        !hasApiKey || !hasMicPermission || orbState == NovaOrbState.ERROR -> colors.error
-        muted -> colors.warning
-        else -> colors.surfaceBorder
+    val ringColor by animateColorAsState(
+        targetValue = when {
+            !hasApiKey || !hasMicPermission || orbState == NovaOrbState.ERROR -> colors.error
+            muted -> colors.warning
+            orbState == NovaOrbState.LISTENING -> colors.lagoon
+            orbState == NovaOrbState.SPEAKING -> colors.edgePink
+            else -> colors.edgeViolet
+        },
+        animationSpec = tween(360),
+        label = "voiceRingColor"
+    )
+    val haloPulse = if (reducedMotion) {
+        0.65f
+    } else {
+        val inf = rememberInfiniteTransition(label = "voiceHalo")
+        val p by inf.animateFloat(
+            initialValue = 0.45f,
+            targetValue = 0.92f,
+            animationSpec = infiniteRepeatable(tween(2000), RepeatMode.Reverse),
+            label = "voiceHaloAlpha"
+        )
+        p
     }
     val cameraActiveVisual = hasCameraPermission && cameraOn && !userPausedCamera
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colors.background)
-            .windowInsetsPadding(WindowInsets.safeDrawing)
-            .padding(NovaSpacing.xl)
+    val auraState = when {
+        isOfflineQueued || signalBars == 0 -> ZoyaAuraState.OFFLINE_QUEUED
+        orbState == NovaOrbState.SPEAKING -> ZoyaAuraState.SPEAKING
+        orbState == NovaOrbState.LISTENING || orbState == NovaOrbState.CONNECTING || orbState == NovaOrbState.THINKING ->
+            ZoyaAuraState.LISTENING
+        else -> ZoyaAuraState.IDLE
+    }
+
+    ZoyaOverlayScaffold(
+        auraState = auraState,
+        signalBars = signalBars,
+        isOfflineQueued = isOfflineQueued,
+        isLocked = isLocked,
+        assistantLabel = appState.assistantName.ifBlank { "Zoya" }
     ) {
-        // Plain, calm center mic circle with zero glow, zero animation shimmer, zero text
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = NovaSpacing.sm, vertical = NovaSpacing.md)
+        ) {
+        // Luminous glowing ring & high-clarity central mic button
         Column(
             modifier = Modifier.align(Alignment.Center),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Box(
-                modifier = Modifier
-                    .size(136.dp)
-                    .clip(CircleShape)
-                    .background(colors.surfaceRaised)
-                    .border(BorderStroke(1.5.dp, ringColor), CircleShape),
+                modifier = Modifier.size(220.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = if (muted) Icons.Default.MicOff else Icons.Default.Mic,
-                    contentDescription = if (muted) "Microphone muted" else "${appState.assistantName} voice active",
-                    tint = if (!hasApiKey || !hasMicPermission || orbState == NovaOrbState.ERROR) {
-                        colors.error
-                    } else {
-                        colors.textPrimary
-                    },
-                    modifier = Modifier.size(48.dp)
-                )
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val glowStrength = (haloPulse * 0.65f + amplitude.coerceIn(0f, 1f) * 0.35f).coerceIn(0.35f, 1f)
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                ringColor.copy(alpha = 0.48f * glowStrength),
+                                colors.edgeViolet.copy(alpha = 0.22f * glowStrength),
+                                Color.Transparent
+                            )
+                        ),
+                        radius = size.minDimension * (0.42f + 0.08f * glowStrength)
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(144.dp)
+                        .clip(CircleShape)
+                        .background(
+                            Brush.radialGradient(
+                                colors = listOf(
+                                    colors.surfaceRaised,
+                                    colors.background
+                                )
+                            )
+                        )
+                        .border(
+                            BorderStroke(
+                                2.5.dp,
+                                Brush.linearGradient(listOf(ringColor, colors.edgeViolet, colors.edgePink))
+                            ),
+                            CircleShape
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (muted) Icons.Default.MicOff else Icons.Default.Mic,
+                        contentDescription = if (muted) "Microphone muted" else "${appState.assistantName} voice active",
+                        tint = if (!hasApiKey || !hasMicPermission || orbState == NovaOrbState.ERROR) {
+                            colors.error
+                        } else {
+                            colors.textPrimary
+                        },
+                        modifier = Modifier.size(48.dp)
+                    )
+                }
             }
 
             if (!hasApiKey) {
@@ -292,6 +391,7 @@ fun VoiceScreen(
                     tint = colors.textPrimary
                 )
             }
+        }
         }
     }
 }
