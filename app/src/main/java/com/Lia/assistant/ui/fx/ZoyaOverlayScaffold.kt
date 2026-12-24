@@ -43,6 +43,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.Lia.assistant.data.AssistantBrand
+import com.Lia.assistant.ui.theme.LocalNovaColors
 import com.Lia.assistant.ui.theme.LocalNovaReducedMotion
 import com.Lia.assistant.voice.ZoyaGlowController
 import com.Lia.assistant.voice.ZoyaGlowPalette
@@ -55,10 +57,12 @@ fun ZoyaOverlayScaffold(
     signalBars: Int, // 0..4 (1-2 bars shows weak network)
     isOfflineQueued: Boolean,
     isLocked: Boolean,
-    assistantLabel: String = "Zoya",
+    assistantLabel: String = AssistantBrand.NAME,
+    transparentCanvas: Boolean = false,
     trailingActions: @Composable RowScope.() -> Unit = {},
     content: @Composable BoxScope.() -> Unit
 ) {
+    val colors = LocalNovaColors.current
     val reducedMotion = LocalNovaReducedMotion.current
     val activeGlow by ZoyaGlowController.activeGlow.collectAsStateWithLifecycle()
     val activeGlowLabel by ZoyaGlowController.activeLabel.collectAsStateWithLifecycle()
@@ -125,7 +129,7 @@ fun ZoyaOverlayScaffold(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF070B14))
+            .then(if (transparentCanvas) Modifier else Modifier.background(colors.background))
             .drawWithContent {
                 drawContent()
                 val brush = Brush.sweepGradient(
@@ -134,13 +138,13 @@ fun ZoyaOverlayScaffold(
                 // Soft outer ambient edge bloom
                 drawRect(
                     brush = brush,
-                    style = Stroke(width = 16.dp.toPx()),
-                    alpha = 0.22f
+                    style = Stroke(width = 14.dp.toPx()),
+                    alpha = 0.20f
                 )
                 // Crisp glowing border stroke
                 drawRect(
                     brush = brush,
-                    style = Stroke(width = 5.5.dp.toPx())
+                    style = Stroke(width = 4.dp.toPx())
                 )
             }
     ) {
@@ -148,7 +152,7 @@ fun ZoyaOverlayScaffold(
             modifier = Modifier
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.safeDrawing)
-                .padding(horizontal = 16.dp, vertical = 14.dp)
+                .padding(horizontal = 16.dp, vertical = 12.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -167,7 +171,7 @@ fun ZoyaOverlayScaffold(
                     )
                     Text(
                         text = assistantLabel,
-                        color = Color.White,
+                        color = colors.textPrimary,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -188,19 +192,19 @@ fun ZoyaOverlayScaffold(
                     val safeBars = signalBars.coerceIn(0, 4)
                     Text(
                         text = if (isOfflineQueued) "Queued" else "$safeBars bars",
-                        color = if (safeBars <= 2 || isOfflineQueued) Color(0xFFFBBF24) else Color(0xFF94A3B8),
+                        color = if (safeBars <= 2 || isOfflineQueued) colors.warning else colors.textSecondary,
                         style = MaterialTheme.typography.labelMedium
                     )
                     Icon(
                         imageVector = if (isLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
                         contentDescription = if (isLocked) "Locked" else "Unlocked",
-                        tint = if (isLocked) Color(0xFFF87171) else Color(0xFF34D399),
+                        tint = if (isLocked) colors.error else colors.success,
                         modifier = Modifier.size(18.dp)
                     )
                     trailingActions()
                 }
             }
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(8.dp))
             Box(modifier = Modifier.weight(1f).fillMaxWidth(), content = content)
         }
     }

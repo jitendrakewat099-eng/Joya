@@ -38,6 +38,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -54,7 +55,12 @@ import com.Lia.assistant.ui.components.NovaButton
 import com.Lia.assistant.ui.components.NovaButtonStyle
 import com.Lia.assistant.ui.components.NovaGlassCard
 import com.Lia.assistant.ui.components.NovaTopBar
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.graphics.graphicsLayer
 import com.Lia.assistant.ui.theme.LocalNovaColors
+import com.Lia.assistant.ui.theme.LocalNovaReducedMotion
 import com.Lia.assistant.ui.theme.NovaSpacing
 import com.Lia.assistant.ui.theme.nightSky
 
@@ -150,7 +156,22 @@ private fun PermissionCard(
     onRequest: () -> Unit
 ) {
     val colors = LocalNovaColors.current
-    val statusColor = if (granted) colors.success else colors.warning
+    val reducedMotion = LocalNovaReducedMotion.current
+    val statusColor = if (granted) colors.lagoon else colors.warning
+    val pulseScale = remember { Animatable(1f) }
+    var previousGranted by remember { mutableStateOf(granted) }
+
+    LaunchedEffect(granted, reducedMotion) {
+        if (granted != previousGranted) {
+            previousGranted = granted
+            if (!reducedMotion) {
+                pulseScale.snapTo(1f)
+                pulseScale.animateTo(1.5f, tween(180))
+                pulseScale.animateTo(1f, tween(260))
+            }
+        }
+    }
+
     NovaGlassCard(onClick = if (!granted) onRequest else null) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
             Icon(icon, null, tint = colors.accent, modifier = Modifier.size(22.dp))
@@ -163,6 +184,10 @@ private fun PermissionCard(
             Box(
                 modifier = Modifier
                     .size(12.dp)
+                    .graphicsLayer {
+                        scaleX = pulseScale.value
+                        scaleY = pulseScale.value
+                    }
                     .clip(CircleShape)
                     .background(statusColor)
             )

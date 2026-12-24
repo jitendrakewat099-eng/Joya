@@ -7,7 +7,7 @@ import java.util.Locale
  */
 object IdentityResponder {
     const val DEFAULT_OWNER_NAME = "Jitendra"
-    const val DEFAULT_ASSISTANT_NAME = "Zoya"
+    const val DEFAULT_ASSISTANT_NAME = "Joya"
 
     private val creatorPatterns = listOf(
         // Hindi (Devanagari)

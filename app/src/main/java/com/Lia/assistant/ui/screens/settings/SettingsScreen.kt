@@ -20,6 +20,7 @@ import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Animation
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Language
@@ -84,6 +85,7 @@ fun SettingsScreen(
     onOpenAbout: () -> Unit,
     onOpenDebug: () -> Unit,
     onOpenForge: () -> Unit,
+    onOpenCommandCenter: () -> Unit,
     onOpenAccessibilityDisclosure: () -> Unit
 ) {
     val context = LocalContext.current
@@ -182,6 +184,12 @@ fun SettingsScreen(
                 title = "Website Forge",
                 subtitle = "Create & view generated 3D websites",
                 onClick = onOpenForge
+            )
+            NovaSettingsRow(
+                icon = Icons.Default.Dashboard,
+                title = "Command Center",
+                subtitle = "Telemetry HUD, Deep Research, Memory & Routines",
+                onClick = onOpenCommandCenter
             )
             NovaSettingsRow(
                 icon = Icons.Default.Security,

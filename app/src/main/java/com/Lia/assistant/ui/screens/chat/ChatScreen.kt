@@ -73,8 +73,16 @@ import com.Lia.assistant.ui.theme.LocalNovaColors
 import com.Lia.assistant.ui.theme.LocalNovaReducedMotion
 import com.Lia.assistant.ui.theme.NovaRadii
 import com.Lia.assistant.ui.theme.NovaSpacing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import com.Lia.assistant.ui.theme.depthSurface
 import com.Lia.assistant.ui.theme.nightSky
+import com.Lia.assistant.ui.theme.rememberDeviceTilt
 import com.Lia.assistant.data.LanguagePreference
 import com.Lia.assistant.voice.ChatPromptBuilder
 import com.Lia.assistant.voice.ChatReplyResult
@@ -107,6 +115,8 @@ fun ChatScreen(
     val colors = LocalNovaColors.current
     val reducedMotion = LocalNovaReducedMotion.current
     val bottomBarInset = LocalBottomBarInset.current
+    val haptics = LocalHapticFeedback.current
+    val tilt by rememberDeviceTilt(enabled = !reducedMotion)
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
 
@@ -171,12 +181,16 @@ fun ChatScreen(
 
     fun requestReply(ownerName: String) {
         val apiKey = ApiKeyStore.getKey(context)
-        val systemPrompt = ChatPromptBuilder.build(
+        val memoryContext = com.Lia.assistant.core.LongTermMemoryStore.buildPromptContext(
+            com.Lia.assistant.core.LongTermMemoryStore.load(context)
+        )
+        val basePrompt = ChatPromptBuilder.build(
             personality = appState.personality,
             language = appState.language,
             assistantName = appState.assistantName,
             userName = ownerName
         )
+        val systemPrompt = if (memoryContext.isNotBlank()) "$basePrompt\n\n$memoryContext" else basePrompt
         val history = messages.filter { !it.isError && !it.isForgeLaunch }
             .map { ChatTurn(it.isUser, it.text) }
 
@@ -279,7 +293,11 @@ fun ChatScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .nightSky(ambientTint = if (isTyping) colors.lagoon else colors.accent)
+            .nightSky(
+                ambientTint = if (isTyping) colors.lagoon else colors.accent,
+                tiltX = tilt.x,
+                tiltY = tilt.y
+            )
             .windowInsetsPadding(WindowInsets.safeDrawing)
             .imePadding()
             .padding(bottom = bottomBarInset)
@@ -441,18 +459,34 @@ fun ChatScreen(
                     .testTag("chat_input_field")
             )
             Spacer(Modifier.width(NovaSpacing.sm))
+            val sendInteraction = remember { MutableInteractionSource() }
+            val sendPressed by sendInteraction.collectIsPressedAsState()
+            val sendEnabled = inputText.isNotBlank() && !isTyping
+            val sendScale by animateFloatAsState(
+                targetValue = if (sendPressed && sendEnabled && !reducedMotion) 0.96f else 1f,
+                animationSpec = spring(stiffness = 600f, dampingRatio = 0.72f),
+                label = "chatSendScale"
+            )
             IconButton(
-                onClick = { sendText(inputText) },
-                enabled = inputText.isNotBlank() && !isTyping,
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    sendText(inputText)
+                },
+                enabled = sendEnabled,
+                interactionSource = sendInteraction,
                 modifier = Modifier
+                    .graphicsLayer {
+                        scaleX = sendScale
+                        scaleY = sendScale
+                    }
                     .clip(CircleShape)
-                    .background(if (inputText.isNotBlank() && !isTyping) colors.accent else colors.surfaceRaised)
+                    .background(if (sendEnabled) colors.accent else colors.surfaceRaised)
                     .testTag("chat_send_button")
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.Send,
                     contentDescription = "Send message",
-                    tint = if (inputText.isNotBlank() && !isTyping) colors.onAccent else colors.textTertiary,
+                    tint = if (sendEnabled) colors.onAccent else colors.textTertiary,
                     modifier = Modifier.size(20.dp)
                 )
             }

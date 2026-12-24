@@ -251,7 +251,7 @@ fun ForgeScreen(
                             Icon(Icons.Default.Share, "Share website", tint = colors.textPrimary)
                         }
                         IconButton(onClick = {
-                            saveDocLauncher.launch(state.file?.name ?: "lia_website.html")
+                            saveDocLauncher.launch(state.file?.name ?: "joya_website.html")
                         }) {
                             Icon(Icons.Default.Save, "Save HTML", tint = colors.textPrimary)
                         }

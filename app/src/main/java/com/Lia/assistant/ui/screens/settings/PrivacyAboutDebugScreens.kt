@@ -62,6 +62,7 @@ fun PrivacyScreen(assistantName: String, onBack: () -> Unit) {
                 text = "• Your Gemini API key is saved only in private device preferences and is never logged.\n" +
                     "• Audio, prompts, transcripts, and generated HTML are never written to logs.\n" +
                     "• $assistantName connects directly to Google's Gemini API using your key.\n" +
+                    "• Saved memories, routines, and chat history stay strictly in local device storage.\n" +
                     "• Generated websites are rendered inside a sandboxed WebView without bridge access.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = colors.textSecondary

@@ -23,6 +23,7 @@ import androidx.compose.material.icons.automirrored.filled.Message
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.ChatBubbleOutline
+import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Web
 import androidx.compose.material3.Icon
@@ -53,10 +54,12 @@ fun QuickActionsScreen(
     onOpenVoice: () -> Unit,
     onOpenChat: () -> Unit,
     onOpenForge: () -> Unit,
-    onOpenPermissions: () -> Unit
+    onOpenPermissions: () -> Unit,
+    onOpenCommandCenter: () -> Unit
 ) {
     val colors = LocalNovaColors.current
     val tiles = listOf(
+        QuickActionTile("Command Center", "HUD, Research & Memory", Icons.Default.Dashboard, "CMD"),
         QuickActionTile("Build a Website", "Ek cafe ki website banao", Icons.Default.Web, "FORGE"),
         QuickActionTile("Live Voice Mode", "Real-time Hindi / English", Icons.Default.Mic, "VOICE"),
         QuickActionTile("Open Apps", "YouTube kholo", Icons.AutoMirrored.Filled.OpenInNew, "VOICE"),
@@ -94,6 +97,7 @@ fun QuickActionsScreen(
                     modifier = Modifier.fillMaxWidth().height(152.dp),
                     onClick = {
                         when (tile.target) {
+                            "CMD" -> onOpenCommandCenter()
                             "FORGE" -> onOpenForge()
                             "CHAT" -> onOpenChat()
                             "PERMS" -> onOpenPermissions()

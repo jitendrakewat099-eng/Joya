@@ -6,27 +6,20 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -39,6 +32,8 @@ import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.VideocamOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -49,8 +44,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -61,14 +59,18 @@ import com.Lia.assistant.data.ApiKeyStore
 import com.Lia.assistant.data.NovaAppState
 import com.Lia.assistant.data.NovaOrbState
 import com.Lia.assistant.ui.components.NovaButton
-import com.Lia.assistant.ui.theme.LocalNovaColors
-import com.Lia.assistant.ui.theme.NovaRadii
-import com.Lia.assistant.ui.theme.NovaSpacing
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
+import com.Lia.assistant.ui.components.NovaVoiceRingVisualizer
+import com.Lia.assistant.ui.fx.LiaOrb3D
 import com.Lia.assistant.ui.fx.ZoyaAuraState
 import com.Lia.assistant.ui.fx.ZoyaOverlayScaffold
+import com.Lia.assistant.ui.theme.InstrumentSerifFamily
+import com.Lia.assistant.ui.theme.LocalNovaColors
 import com.Lia.assistant.ui.theme.LocalNovaReducedMotion
+import com.Lia.assistant.ui.theme.NovaRadii
+import com.Lia.assistant.ui.theme.NovaSpacing
+import com.Lia.assistant.ui.theme.depthSurface
+import com.Lia.assistant.ui.theme.nightSky
+import com.Lia.assistant.ui.theme.rememberDeviceTilt
 import com.Lia.assistant.voice.AppLockPolicyController
 import com.Lia.assistant.voice.LiveCameraController
 import com.Lia.assistant.voice.NetworkResilience
@@ -79,8 +81,8 @@ import com.Lia.assistant.voice.VoiceSessionManager
 import kotlinx.coroutines.delay
 
 /**
- * Clean, high-clarity voice screen with animated glowing edge aura and central luminous ring.
- * No cluttering static photo pasted over the voice UI.
+ * Full-bleed night-sky voice stage with 70% width 3D pearl orb, speaking-only 48-bar ring,
+ * 28-color edge glow border, and frosted bottom control row.
  */
 @Composable
 fun VoiceScreen(
@@ -97,6 +99,7 @@ fun VoiceScreen(
     val cameraOn by LiveCameraController.isCameraOn.collectAsStateWithLifecycle()
     val userPausedCamera by LiveCameraController.userPausedCamera.collectAsStateWithLifecycle()
     val reducedMotion = LocalNovaReducedMotion.current
+    val tilt by rememberDeviceTilt(enabled = !reducedMotion)
 
     val lifecycleOwner = LocalLifecycleOwner.current
     var hasMicPermission by remember {
@@ -188,210 +191,230 @@ fun VoiceScreen(
         }
     }
 
+    val isUnavailable = !hasApiKey || !hasMicPermission
+    val effectiveOrbState = if (isUnavailable) NovaOrbState.ERROR else orbState
+    val assistantName = appState.assistantName.ifBlank { com.Lia.assistant.data.AssistantBrand.NAME }
+
     val ringColor by animateColorAsState(
         targetValue = when {
-            !hasApiKey || !hasMicPermission || orbState == NovaOrbState.ERROR -> colors.error
+            isUnavailable || orbState == NovaOrbState.ERROR -> colors.error
             muted -> colors.warning
             orbState == NovaOrbState.LISTENING -> colors.lagoon
-            orbState == NovaOrbState.SPEAKING -> colors.edgePink
+            orbState == NovaOrbState.SPEAKING -> colors.accent
+            orbState == NovaOrbState.THINKING -> colors.lotus
             else -> colors.edgeViolet
         },
         animationSpec = tween(360),
         label = "voiceRingColor"
     )
-    val haloPulse = if (reducedMotion) {
-        0.65f
-    } else {
-        val inf = rememberInfiniteTransition(label = "voiceHalo")
-        val p by inf.animateFloat(
-            initialValue = 0.45f,
-            targetValue = 0.92f,
-            animationSpec = infiniteRepeatable(tween(2000), RepeatMode.Reverse),
-            label = "voiceHaloAlpha"
-        )
-        p
+
+    val statusText = when {
+        !hasApiKey -> "Add your Gemini API key"
+        !hasMicPermission -> "Microphone permission needed"
+        muted -> "Microphone is muted"
+        orbState == NovaOrbState.SPEAKING -> "$assistantName is speaking..."
+        orbState == NovaOrbState.LISTENING -> "$assistantName is listening..."
+        orbState == NovaOrbState.THINKING -> "$assistantName is thinking..."
+        orbState == NovaOrbState.CONNECTING -> "Connecting..."
+        orbState == NovaOrbState.ERROR -> "Connection paused"
+        else -> "Ready to listen"
     }
+
     val cameraActiveVisual = hasCameraPermission && cameraOn && !userPausedCamera
 
     val auraState = when {
         isOfflineQueued || signalBars == 0 -> ZoyaAuraState.OFFLINE_QUEUED
         orbState == NovaOrbState.SPEAKING -> ZoyaAuraState.SPEAKING
-        orbState == NovaOrbState.LISTENING || orbState == NovaOrbState.CONNECTING || orbState == NovaOrbState.THINKING ->
-            ZoyaAuraState.LISTENING
+        orbState == NovaOrbState.LISTENING ||
+            orbState == NovaOrbState.CONNECTING ||
+            orbState == NovaOrbState.THINKING -> ZoyaAuraState.LISTENING
         else -> ZoyaAuraState.IDLE
     }
 
-    ZoyaOverlayScaffold(
-        auraState = auraState,
-        signalBars = signalBars,
-        isOfflineQueued = isOfflineQueued,
-        isLocked = isLocked,
-        assistantLabel = appState.assistantName.ifBlank { "Zoya" }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .nightSky(ambientTint = ringColor, tiltX = tilt.x, tiltY = tilt.y)
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = NovaSpacing.sm, vertical = NovaSpacing.md)
+        ZoyaOverlayScaffold(
+            auraState = auraState,
+            signalBars = signalBars,
+            isOfflineQueued = isOfflineQueued,
+            isLocked = isLocked,
+            assistantLabel = assistantName,
+            transparentCanvas = true
         ) {
-        // Luminous glowing ring & high-clarity central mic button
-        Column(
-            modifier = Modifier.align(Alignment.Center),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Box(
-                modifier = Modifier.size(220.dp),
-                contentAlignment = Alignment.Center
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = NovaSpacing.sm, vertical = NovaSpacing.md)
             ) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val glowStrength = (haloPulse * 0.65f + amplitude.coerceIn(0f, 1f) * 0.35f).coerceIn(0.35f, 1f)
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                ringColor.copy(alpha = 0.48f * glowStrength),
-                                colors.edgeViolet.copy(alpha = 0.22f * glowStrength),
-                                Color.Transparent
-                            )
-                        ),
-                        radius = size.minDimension * (0.42f + 0.08f * glowStrength)
-                    )
-                }
-                Box(
+                val orbSize = (maxWidth * 0.70f).coerceIn(220.dp, 320.dp)
+
+                // Layer 3: Centered 3D pearl orb + speaking-only 48-bar ring
+                Column(
                     modifier = Modifier
-                        .size(144.dp)
-                        .clip(CircleShape)
-                        .background(
-                            Brush.radialGradient(
-                                colors = listOf(
-                                    colors.surfaceRaised,
-                                    colors.background
-                                )
-                            )
-                        )
-                        .border(
-                            BorderStroke(
-                                2.5.dp,
-                                Brush.linearGradient(listOf(ringColor, colors.edgeViolet, colors.edgePink))
-                            ),
-                            CircleShape
-                        ),
-                    contentAlignment = Alignment.Center
+                        .align(Alignment.Center)
+                        .padding(bottom = 84.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Icon(
-                        imageVector = if (muted) Icons.Default.MicOff else Icons.Default.Mic,
-                        contentDescription = if (muted) "Microphone muted" else "${appState.assistantName} voice active",
-                        tint = if (!hasApiKey || !hasMicPermission || orbState == NovaOrbState.ERROR) {
+                    Box(
+                        modifier = Modifier
+                            .size(orbSize * 1.18f)
+                            .graphicsLayer {
+                                if (!reducedMotion) {
+                                    translationX = tilt.x * 10.dp.toPx()
+                                    translationY = tilt.y * 8.dp.toPx()
+                                }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (orbState == NovaOrbState.SPEAKING && !isUnavailable) {
+                            NovaVoiceRingVisualizer(
+                                amplitude = if (muted) 0f else amplitude,
+                                color = ringColor,
+                                bars = 48,
+                                modifier = Modifier.size(orbSize * 1.18f)
+                            )
+                        }
+
+                        LiaOrb3D(
+                            state = effectiveOrbState,
+                            size = orbSize,
+                            amplitude = if (muted || isUnavailable) 0f else amplitude,
+                            style = appState.orbStyle,
+                            assistantName = assistantName,
+                            modifier = Modifier.graphicsLayer {
+                                alpha = if (isUnavailable) 0.56f else 1f
+                            }
+                        )
+                    }
+
+                    Spacer(Modifier.height(NovaSpacing.md))
+
+                    Text(
+                        text = statusText,
+                        fontFamily = InstrumentSerifFamily,
+                        fontStyle = FontStyle.Italic,
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = if (isUnavailable || orbState == NovaOrbState.ERROR) {
                             colors.error
                         } else {
                             colors.textPrimary
                         },
-                        modifier = Modifier.size(48.dp)
+                        textAlign = TextAlign.Center
                     )
+
+                    if (!hasApiKey) {
+                        Spacer(Modifier.height(NovaSpacing.lg))
+                        NovaButton(
+                            text = "Settings",
+                            onClick = onOpenSettings,
+                            icon = Icons.Default.Settings,
+                            testTag = "voice_settings_button"
+                        )
+                    } else if (!hasMicPermission) {
+                        Spacer(Modifier.height(NovaSpacing.lg))
+                        NovaButton(
+                            text = "Allow Mic",
+                            onClick = {
+                                permissionLauncher.launch(
+                                    arrayOf(
+                                        Manifest.permission.RECORD_AUDIO,
+                                        Manifest.permission.CAMERA
+                                    )
+                                )
+                            },
+                            icon = Icons.Default.Mic,
+                            testTag = "voice_allow_mic_button"
+                        )
+                    }
+                }
+
+                // Layer 4: Frosted bottom control bar: Mute, Camera, Stop, Close
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .depthSurface(RoundedCornerShape(NovaRadii.pill), elevation = 12.dp)
+                        .clip(RoundedCornerShape(NovaRadii.pill))
+                        .background(colors.surfaceGlass)
+                        .border(
+                            BorderStroke(1.dp, colors.surfaceBorder),
+                            RoundedCornerShape(NovaRadii.pill)
+                        )
+                        .padding(horizontal = NovaSpacing.lg, vertical = NovaSpacing.sm),
+                    horizontalArrangement = Arrangement.spacedBy(NovaSpacing.md),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(
+                        onClick = { VoiceSessionManager.toggleMute() },
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(if (muted) colors.warning.copy(alpha = 0.22f) else colors.surfaceRaised)
+                            .testTag("voice_mute_button")
+                    ) {
+                        Icon(
+                            imageVector = if (muted) Icons.Default.MicOff else Icons.Default.Mic,
+                            contentDescription = if (muted) "Unmute microphone" else "Mute microphone",
+                            tint = if (muted) colors.warning else colors.textPrimary
+                        )
+                    }
+
+                    IconButton(
+                        onClick = {
+                            if (!hasCameraPermission) {
+                                cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                            } else {
+                                VoiceSessionManager.toggleCamera(context)
+                            }
+                        },
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(if (cameraActiveVisual) colors.surfaceRaised else colors.warning.copy(alpha = 0.22f))
+                            .testTag("voice_camera_button")
+                    ) {
+                        Icon(
+                            imageVector = if (cameraActiveVisual) Icons.Default.Videocam else Icons.Default.VideocamOff,
+                            contentDescription = if (cameraActiveVisual) "Turn camera off" else "Turn camera on",
+                            tint = if (cameraActiveVisual) colors.textPrimary else colors.warning
+                        )
+                    }
+
+                    IconButton(
+                        onClick = {
+                            VoiceForegroundService.stop(context)
+                            onClose()
+                        },
+                        modifier = Modifier
+                            .size(64.dp)
+                            .clip(CircleShape)
+                            .background(colors.error.copy(alpha = 0.18f))
+                            .border(BorderStroke(1.5.dp, colors.error), CircleShape)
+                            .testTag("voice_stop_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Stop,
+                            contentDescription = "Stop voice session",
+                            tint = colors.error,
+                            modifier = Modifier.size(30.dp)
+                        )
+                    }
+
+                    IconButton(
+                        onClick = onClose,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(colors.surfaceRaised)
+                            .testTag("voice_close_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Close voice screen",
+                            tint = colors.textPrimary
+                        )
+                    }
                 }
             }
-
-            if (!hasApiKey) {
-                Spacer(Modifier.height(NovaSpacing.xl))
-                NovaButton(
-                    text = "Settings",
-                    onClick = onOpenSettings,
-                    icon = Icons.Default.Settings
-                )
-            } else if (!hasMicPermission) {
-                Spacer(Modifier.height(NovaSpacing.xl))
-                NovaButton(
-                    text = "Allow Mic",
-                    onClick = {
-                        permissionLauncher.launch(
-                            arrayOf(
-                                Manifest.permission.RECORD_AUDIO,
-                                Manifest.permission.CAMERA
-                            )
-                        )
-                    },
-                    icon = Icons.Default.Mic
-                )
-            }
-        }
-
-        // Plain bottom control bar: Mute, Camera, Stop, Close
-        Row(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .clip(RoundedCornerShape(NovaRadii.pill))
-                .background(colors.surfaceRaised)
-                .border(BorderStroke(1.dp, colors.surfaceBorder), RoundedCornerShape(NovaRadii.pill))
-                .padding(horizontal = NovaSpacing.lg, vertical = NovaSpacing.sm),
-            horizontalArrangement = Arrangement.spacedBy(NovaSpacing.md),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(
-                onClick = { VoiceSessionManager.toggleMute() },
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(if (muted) colors.warning.copy(alpha = 0.22f) else colors.surface)
-                    .testTag("voice_mute_button")
-            ) {
-                Icon(
-                    imageVector = if (muted) Icons.Default.MicOff else Icons.Default.Mic,
-                    contentDescription = if (muted) "Unmute microphone" else "Mute microphone",
-                    tint = if (muted) colors.warning else colors.textPrimary
-                )
-            }
-
-            IconButton(
-                onClick = {
-                    if (!hasCameraPermission) {
-                        cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-                    } else {
-                        VoiceSessionManager.toggleCamera(context)
-                    }
-                },
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(if (cameraActiveVisual) colors.surface else colors.warning.copy(alpha = 0.22f))
-                    .testTag("voice_camera_button")
-            ) {
-                Icon(
-                    imageVector = if (cameraActiveVisual) Icons.Default.Videocam else Icons.Default.VideocamOff,
-                    contentDescription = if (cameraActiveVisual) "Turn camera off" else "Turn camera on",
-                    tint = if (cameraActiveVisual) colors.textPrimary else colors.warning
-                )
-            }
-
-            IconButton(
-                onClick = {
-                    VoiceForegroundService.stop(context)
-                    onClose()
-                },
-                modifier = Modifier
-                    .size(64.dp)
-                    .clip(CircleShape)
-                    .background(colors.error.copy(alpha = 0.18f))
-                    .border(BorderStroke(1.5.dp, colors.error), CircleShape)
-                    .testTag("voice_stop_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Stop,
-                    contentDescription = "Stop voice session",
-                    tint = colors.error,
-                    modifier = Modifier.size(30.dp)
-                )
-            }
-
-            IconButton(
-                onClick = onClose,
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(colors.surface)
-                    .testTag("voice_close_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Close,
-                    contentDescription = "Close voice screen",
-                    tint = colors.textPrimary
-                )
-            }
-        }
         }
     }
 }

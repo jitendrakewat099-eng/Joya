@@ -34,6 +34,10 @@ import com.Lia.assistant.data.NovaOrbStyle
 import com.Lia.assistant.ui.components.NovaButton
 import com.Lia.assistant.ui.components.NovaButtonStyle
 import com.Lia.assistant.ui.fx.LiaOrb3D
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.draw.alpha
 import com.Lia.assistant.ui.theme.InstrumentSerifFamily
 import com.Lia.assistant.ui.theme.LocalNovaColors
 import com.Lia.assistant.ui.theme.LocalNovaReducedMotion
@@ -117,19 +121,88 @@ fun OnboardingScreen(
                     .fillMaxSize()
                     .graphicsLayer {
                         if (!reducedMotion) {
-                            translationX = pageOffset * -90f
+                            translationX = pageOffset * -120f
                         }
                     },
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
-                LiaOrb3D(
-                    state = page.orbState,
-                    size = 220.dp,
-                    amplitude = if (page.orbState == NovaOrbState.SPEAKING) 0.42f else 0.14f,
-                    style = page.orbStyle,
-                    assistantName = assistantName
-                )
+                Box(
+                    modifier = Modifier.size(240.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    when (pageIndex) {
+                        0 -> {
+                            LiaOrb3D(
+                                state = page.orbState,
+                                size = 230.dp,
+                                amplitude = 0.14f,
+                                style = page.orbStyle,
+                                assistantName = assistantName
+                            )
+                        }
+                        1 -> {
+                            LiaOrb3D(
+                                state = page.orbState,
+                                size = 188.dp,
+                                amplitude = 0.24f,
+                                style = page.orbStyle,
+                                assistantName = assistantName,
+                                modifier = Modifier.offset(x = (-18).dp, y = (-10).dp)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .offset(x = 76.dp, y = (-58).dp)
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .background(colors.lagoon.copy(alpha = 0.72f))
+                            )
+                        }
+                        2 -> {
+                            LiaOrb3D(
+                                state = page.orbState,
+                                size = 156.dp,
+                                amplitude = 0.36f,
+                                style = page.orbStyle,
+                                assistantName = assistantName,
+                                modifier = Modifier
+                                    .offset(x = (-42).dp, y = (-6).dp)
+                                    .alpha(0.58f)
+                            )
+                            LiaOrb3D(
+                                state = NovaOrbState.IDLE,
+                                size = 156.dp,
+                                amplitude = 0.24f,
+                                style = NovaOrbStyle.NOVA,
+                                assistantName = assistantName,
+                                modifier = Modifier
+                                    .offset(x = 42.dp, y = 10.dp)
+                                    .alpha(0.58f)
+                            )
+                        }
+                        else -> {
+                            Canvas(modifier = Modifier.size(234.dp)) {
+                                drawCircle(
+                                    color = colors.accent.copy(alpha = 0.55f),
+                                    radius = size.minDimension * 0.46f,
+                                    style = Stroke(width = 3.dp.toPx())
+                                )
+                                drawCircle(
+                                    color = colors.lotus.copy(alpha = 0.28f),
+                                    radius = size.minDimension * 0.41f,
+                                    style = Stroke(width = 1.5.dp.toPx())
+                                )
+                            }
+                            LiaOrb3D(
+                                state = page.orbState,
+                                size = 186.dp,
+                                amplitude = 0.18f,
+                                style = page.orbStyle,
+                                assistantName = assistantName
+                            )
+                        }
+                    }
+                }
                 Spacer(Modifier.height(NovaSpacing.xxl))
                 Text(
                     text = page.title,

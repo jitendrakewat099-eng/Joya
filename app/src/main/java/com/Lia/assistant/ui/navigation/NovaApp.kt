@@ -60,6 +60,7 @@ object LiaRoutes {
     const val DEBUG = "debug"
     const val FORGE = "forge"
     const val SKETCH = "sketch"
+    const val COMMAND_CENTER = "command_center"
 }
 
 @Composable
@@ -214,7 +215,8 @@ fun NovaApp(appState: NovaAppState) {
                         onOpenVoice = { navController.navigate(LiaRoutes.VOICE) },
                         onOpenChat = { navController.navigate(LiaRoutes.CHAT) },
                         onOpenForge = { navController.navigate(LiaRoutes.FORGE) },
-                        onOpenPermissions = { navController.navigate(LiaRoutes.PERMISSIONS) }
+                        onOpenPermissions = { navController.navigate(LiaRoutes.PERMISSIONS) },
+                        onOpenCommandCenter = { navController.navigate(LiaRoutes.COMMAND_CENTER) }
                     )
                 }
 
@@ -237,6 +239,7 @@ fun NovaApp(appState: NovaAppState) {
                         onOpenAbout = { navController.navigate(LiaRoutes.ABOUT) },
                         onOpenDebug = { navController.navigate(LiaRoutes.DEBUG) },
                         onOpenForge = { navController.navigate(LiaRoutes.FORGE) },
+                        onOpenCommandCenter = { navController.navigate(LiaRoutes.COMMAND_CENTER) },
                         onOpenAccessibilityDisclosure = {
                             navController.navigate(FlavorRoutes.ACCESSIBILITY_DISCLOSURE)
                         }
@@ -275,6 +278,17 @@ fun NovaApp(appState: NovaAppState) {
                     ForgeScreen(
                         onBack = { navController.popBackStack() },
                         onOpenSettings = { navController.navigate(LiaRoutes.SETTINGS) }
+                    )
+                }
+
+                composable(LiaRoutes.COMMAND_CENTER) {
+                    com.Lia.assistant.ui.screens.command.CommandCenterScreen(
+                        appState = appState,
+                        onBack = { navController.popBackStack() },
+                        onRunPromptInChat = { prompt ->
+                            val encoded = Uri.encode(prompt)
+                            navController.navigate("chat?prompt=$encoded")
+                        }
                     )
                 }
 

@@ -120,12 +120,32 @@ class VoiceAndBrainTest {
             PersonalityRepository.resolvePersonality("TEACHER", "FUNNY")
         )
         assertEquals(
+            Personality.NORMAL,
+            PersonalityRepository.resolvePersonality("", "INVALID")
+        )
+        assertEquals(
             LanguagePreference.HINGLISH,
             PersonalityRepository.resolveLanguage("", "HINGLISH")
         )
         assertEquals(
+            LanguagePreference.AUTO,
+            PersonalityRepository.resolveLanguage(null, null)
+        )
+        assertEquals(
             "Nova",
             PersonalityRepository.resolveAssistantName("  ", "Nova")
+        )
+        assertEquals(
+            "Aoede",
+            PersonalityRepository.resolveVoiceName("Aoede", "Leda")
+        )
+        assertEquals(
+            "Kore",
+            PersonalityRepository.resolveVoiceName("  ", "Kore")
+        )
+        assertEquals(
+            "Leda",
+            PersonalityRepository.resolveVoiceName(null, null)
         )
     }
 
@@ -134,10 +154,13 @@ class VoiceAndBrainTest {
         val dedup = ToolCallDeduplicator(maxSize = 3)
         assertTrue(dedup.shouldProcess("a"))
         assertFalse(dedup.shouldProcess("a"))
+        assertTrue(dedup.shouldProcess("  ")) // blank IDs are not deduplicated
         assertTrue(dedup.shouldProcess("b"))
         assertTrue(dedup.shouldProcess("c"))
         assertTrue(dedup.shouldProcess("d")) // evicts "a"
         assertTrue(dedup.shouldProcess("a"))
+        dedup.clear()
+        assertTrue(dedup.shouldProcess("d"))
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -561,8 +584,8 @@ class VoiceAndBrainTest {
 
     @Test
     fun zoyaSchemaModules_enforceLocksBackoffQueueAndFormatting() {
-        // Default Zoya brand name & Hindi directive mapping for both Zoya and legacy Joya
-        assertEquals("Zoya", IdentityResponder.DEFAULT_ASSISTANT_NAME)
+        // Default Joya brand name & Hindi directive mapping for both Zoya and legacy Joya
+        assertEquals("Joya", IdentityResponder.DEFAULT_ASSISTANT_NAME)
         val zoyaPrompt = PersonalityPromptBuilder.build(
             personality = Personality.FRIENDLY,
             language = LanguagePreference.HINDI,

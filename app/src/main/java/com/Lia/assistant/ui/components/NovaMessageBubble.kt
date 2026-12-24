@@ -29,7 +29,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import com.Lia.assistant.data.ChatMessage
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.graphicsLayer
 import com.Lia.assistant.ui.theme.LocalNovaColors
+import com.Lia.assistant.ui.theme.LocalNovaReducedMotion
 import com.Lia.assistant.ui.theme.NovaRadii
 import com.Lia.assistant.ui.theme.NovaSpacing
 import com.Lia.assistant.ui.theme.depthSurface
@@ -44,6 +51,18 @@ fun NovaMessageBubble(
     onOpenForge: (() -> Unit)? = null
 ) {
     val colors = LocalNovaColors.current
+    val reducedMotion = LocalNovaReducedMotion.current
+    val enterProgress = remember(message.id) { Animatable(if (reducedMotion) 1f else 0f) }
+    LaunchedEffect(message.id, reducedMotion) {
+        if (reducedMotion) {
+            enterProgress.snapTo(1f)
+        } else if (enterProgress.value < 1f) {
+            enterProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing)
+            )
+        }
+    }
     val shape = RoundedCornerShape(
         topStart = NovaRadii.md,
         topEnd = NovaRadii.md,
@@ -62,7 +81,14 @@ fun NovaMessageBubble(
     }
 
     Column(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+                alpha = enterProgress.value
+                if (!reducedMotion) {
+                    translationY = (1f - enterProgress.value) * 12.dp.toPx()
+                }
+            },
         horizontalAlignment = if (message.isUser) Alignment.End else Alignment.Start
     ) {
         Box(
