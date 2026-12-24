@@ -23,6 +23,7 @@ object NovaPreferences {
         const val ASSISTANT_NAME = "assistant_name"
         const val CONVERSATIONS_JSON = "conversations_json"
         const val PHONE_TOUCH_GREETING = "phone_touch_greeting"
+        const val ALWAYS_ON_ENABLED = "always_on_enabled"
     }
 
     private fun prefs(context: Context): SharedPreferences =

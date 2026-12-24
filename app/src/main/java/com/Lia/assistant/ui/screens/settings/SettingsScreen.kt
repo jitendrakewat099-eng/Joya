@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.RecordVoiceOver
@@ -58,12 +59,14 @@ import com.Lia.assistant.data.NovaAppState
 import com.Lia.assistant.data.NovaOrbState
 import com.Lia.assistant.data.ThemeMode
 import com.Lia.assistant.data.VoiceOption
+import com.Lia.assistant.ui.components.GlowingOwnerAvatar
 import com.Lia.assistant.ui.components.NovaGlassCard
 import com.Lia.assistant.ui.components.NovaPickerDialog
 import com.Lia.assistant.ui.components.NovaSectionHeader
 import com.Lia.assistant.ui.components.NovaSettingsRow
 import com.Lia.assistant.ui.components.NovaTextField
 import com.Lia.assistant.ui.components.NovaTopBar
+import com.Lia.assistant.ui.components.rememberAlwaysOnToggle
 import com.Lia.assistant.ui.fx.LiaOrb3D
 import com.Lia.assistant.ui.navigation.FlavorAccessibilitySettingsRows
 import com.Lia.assistant.ui.theme.LocalBottomBarInset
@@ -100,6 +103,7 @@ fun SettingsScreen(
     var showLanguagePicker by remember { mutableStateOf(false) }
     var showThemePicker by remember { mutableStateOf(false) }
     var showVoicePicker by remember { mutableStateOf(false) }
+    val onToggleAlwaysOn = rememberAlwaysOnToggle(appState)
 
     DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
@@ -147,6 +151,12 @@ fun SettingsScreen(
                         color = colors.textSecondary
                     )
                 }
+                Spacer(Modifier.width(NovaSpacing.sm))
+                GlowingOwnerAvatar(
+                    size = 40.dp,
+                    ownerName = appState.userName.ifBlank { "Jitendra" },
+                    ringWidth = 2.dp
+                )
             }
         }
 
@@ -200,6 +210,13 @@ fun SettingsScreen(
                     appState.applyPhoneTouchGreeting(enabled)
                     VoiceSessionManager.refreshPickupGreetingSetting(context)
                 }
+            )
+            NovaSettingsRow(
+                icon = Icons.Default.Mic,
+                title = "Always-On ${appState.assistantName}",
+                subtitle = "Keep listening in background with live edge glow",
+                checked = appState.alwaysOnEnabled,
+                onCheckedChange = onToggleAlwaysOn
             )
         }
 

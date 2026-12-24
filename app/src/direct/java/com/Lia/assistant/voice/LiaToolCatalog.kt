@@ -66,6 +66,12 @@ object LiaToolCatalog {
         put(functionDecl(name = "go_home", description = "Return to the Android home screen."))
         put(
             functionDecl(
+                name = "lock_screen",
+                description = "Lock the phone screen immediately via Android Accessibility (Android 9+). Unlocking always requires the device's own Face/Fingerprint/PIN."
+            )
+        )
+        put(
+            functionDecl(
                 name = "execute_social_media_task",
                 description = "Prepare or publish an Instagram or Facebook post, reel, or story. PUBLISH mode always pauses for user confirmation before the irreversible tap.",
                 params = mapOf(

@@ -97,6 +97,11 @@ class NovaAppState(context: Context) {
     )
         private set
 
+    var alwaysOnEnabled by mutableStateOf(
+        NovaPreferences.getBoolean(appContext, NovaPreferences.Keys.ALWAYS_ON_ENABLED, false)
+    )
+        private set
+
     var hasOnboarded by mutableStateOf(
         NovaPreferences.getBoolean(appContext, NovaPreferences.Keys.HAS_ONBOARDED, false)
     )
@@ -202,6 +207,11 @@ class NovaAppState(context: Context) {
     fun applyPhoneTouchGreeting(enabled: Boolean) {
         phoneTouchGreeting = enabled
         NovaPreferences.putBoolean(appContext, NovaPreferences.Keys.PHONE_TOUCH_GREETING, enabled)
+    }
+
+    fun applyAlwaysOnEnabled(enabled: Boolean) {
+        alwaysOnEnabled = enabled
+        NovaPreferences.putBoolean(appContext, NovaPreferences.Keys.ALWAYS_ON_ENABLED, enabled)
     }
 
     fun applyHasOnboarded(value: Boolean) {

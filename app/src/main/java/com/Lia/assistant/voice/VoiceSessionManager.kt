@@ -262,10 +262,23 @@ object VoiceSessionManager {
                 "Offline queue note: $offlineCount WhatsApp message(s) are queued waiting for confirmation/send when online."
             } else null
 
+            val moodNote = if (
+                personality == com.Lia.assistant.data.Personality.GF_MODE ||
+                personality == com.Lia.assistant.data.Personality.COMPANION ||
+                JoyaMoodController.mood.value != JoyaMood.HAPPY
+            ) {
+                JoyaMoodController.promptDirective(
+                    mood = JoyaMoodController.mood.value,
+                    assistantName = assistantName,
+                    userName = userName
+                )
+            } else null
+
             val recap = listOfNotNull(
                 resumeNote,
                 if (isResuming) memory.recap() else null,
                 familyNote,
+                moodNote,
                 AppLockPolicyController.statusNote(ctx),
                 offlineNote,
                 batteryHint,
@@ -353,11 +366,23 @@ object VoiceSessionManager {
                     label = when (glow.alert) {
                         "good_morning_mode" -> "Good Morning"
                         "good_night_mode" -> "Good Night"
-                        else -> "Hey Zoya"
+                        else -> "Hey $assistantName"
                     },
                     holdMs = 5_000L,
                     playChime = true
                 )
+            }
+
+            val prevMood = JoyaMoodController.mood.value
+            val nextMood = JoyaMoodController.onUserMessage(clean)
+            if (nextMood != prevMood) {
+                when (nextMood) {
+                    JoyaMood.PLAYFUL_POUT ->
+                        ZoyaGlowController.triggerAlert("instagram_dm", nextMood.badgeHindi, holdMs = 4_000L)
+                    JoyaMood.SOFT_SMILE ->
+                        ZoyaGlowController.triggerAlert("vip_contact", nextMood.badgeHindi, holdMs = 4_000L)
+                    JoyaMood.HAPPY -> Unit
+                }
             }
 
             val camCmd = CameraCommandParser.parse(clean)

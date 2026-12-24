@@ -417,4 +417,15 @@ class NovaAccessibilityService : AccessibilityService() {
 
     fun goBack(): Boolean = performGlobalAction(GLOBAL_ACTION_BACK)
     fun goHome(): Boolean = performGlobalAction(GLOBAL_ACTION_HOME)
+
+    /**
+     * Locks the device screen using the official Accessibility global action (Android 9+).
+     * Note: unlocking still requires the device's own Face/Fingerprint/PIN.
+     */
+    fun lockScreenNow(): Boolean =
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+            performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN)
+        } else {
+            false
+        }
 }

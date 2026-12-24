@@ -12,6 +12,7 @@ import com.Lia.assistant.action.ContactResolver
 import com.Lia.assistant.action.NovaAccessibilityService
 import com.Lia.assistant.voice.IncomingMediaType
 import com.Lia.assistant.voice.IncomingMessageClassifier
+import com.Lia.assistant.voice.SingleSendGuard
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -212,9 +213,22 @@ object WhatsAppAgent {
             "CONFIRM" -> {
                 val svc = NovaAccessibilityService.instance
                     ?: return JSONObject().put("result", "accessibility_not_enabled")
+                val target = lastPendingTarget.orEmpty()
                 val msg = lastPendingMessage.orEmpty()
+                if (msg.isNotBlank() && !SingleSendGuard.shared.tryAcquireSend("whatsapp", target, msg)) {
+                    return JSONObject()
+                        .put("result", "already_sent_once")
+                        .put("contact", target)
+                        .put("note", "Duplicate send blocked so this message is sent only once.")
+                }
                 val verify = svc.tapSendAndVerify(msg)
-                verify.put("contact", lastPendingTarget.orEmpty())
+                if (!verify.optBoolean("verified_sent", false) && msg.isNotBlank()) {
+                    SingleSendGuard.shared.releaseSend("whatsapp", target, msg)
+                } else {
+                    lastPendingTarget = null
+                    lastPendingMessage = null
+                }
+                verify.put("contact", target)
             }
             "CANCEL" -> {
                 lastPendingTarget = null

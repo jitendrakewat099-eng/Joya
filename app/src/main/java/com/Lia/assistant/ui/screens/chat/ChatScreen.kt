@@ -89,6 +89,9 @@ import com.Lia.assistant.voice.ChatReplyResult
 import com.Lia.assistant.voice.ChatTurn
 import com.Lia.assistant.voice.GeminiTextClient
 import com.Lia.assistant.voice.IdentityResponder
+import com.Lia.assistant.voice.JoyaMood
+import com.Lia.assistant.voice.JoyaMoodController
+import com.Lia.assistant.voice.ZoyaGlowController
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -100,6 +103,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -119,6 +123,7 @@ fun ChatScreen(
     val tilt by rememberDeviceTilt(enabled = !reducedMotion)
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
+    val currentMood by JoyaMoodController.mood.collectAsStateWithLifecycle()
 
     val conversationId = remember(initialConversationId) {
         initialConversationId ?: UUID.randomUUID().toString()
@@ -190,7 +195,22 @@ fun ChatScreen(
             assistantName = appState.assistantName,
             userName = ownerName
         )
-        val systemPrompt = if (memoryContext.isNotBlank()) "$basePrompt\n\n$memoryContext" else basePrompt
+        val moodDirective = if (
+            appState.personality == com.Lia.assistant.data.Personality.GF_MODE ||
+            appState.personality == com.Lia.assistant.data.Personality.COMPANION ||
+            currentMood != JoyaMood.HAPPY
+        ) {
+            JoyaMoodController.promptDirective(
+                mood = JoyaMoodController.mood.value,
+                assistantName = appState.assistantName,
+                userName = ownerName
+            )
+        } else {
+            ""
+        }
+        val systemPrompt = listOf(basePrompt, moodDirective, memoryContext)
+            .filter { it.isNotBlank() }
+            .joinToString("\n\n")
         val history = messages.filter { !it.isError && !it.isForgeLaunch }
             .map { ChatTurn(it.isUser, it.text) }
 
@@ -245,6 +265,12 @@ fun ChatScreen(
         persistConversation()
 
         val ownerName = appState.userName.ifBlank { IdentityResponder.DEFAULT_OWNER_NAME }
+        val nextMood = JoyaMoodController.onUserMessage(text)
+        when (nextMood) {
+            JoyaMood.PLAYFUL_POUT -> ZoyaGlowController.triggerAlert("instagram_dm", "थोड़ा नखरा", holdMs = 3_500L)
+            JoyaMood.SOFT_SMILE -> ZoyaGlowController.triggerAlert("vip_contact", "मान गई", holdMs = 3_500L)
+            JoyaMood.HAPPY -> ZoyaGlowController.triggerAlert("voice_transcription", "Listening", holdMs = 2_000L)
+        }
         val localIdentityReply = IdentityResponder.matchLocalReply(text, ownerName)
         if (localIdentityReply != null) {
             messages.add(ChatMessage(text = localIdentityReply, isUser = false))
@@ -294,7 +320,12 @@ fun ChatScreen(
         modifier = Modifier
             .fillMaxSize()
             .nightSky(
-                ambientTint = if (isTyping) colors.lagoon else colors.accent,
+                ambientTint = when {
+                    isTyping -> colors.lagoon
+                    currentMood == JoyaMood.PLAYFUL_POUT -> colors.lotus
+                    currentMood == JoyaMood.SOFT_SMILE -> colors.accent
+                    else -> colors.accent
+                },
                 tiltX = tilt.x,
                 tiltY = tilt.y
             )
@@ -306,6 +337,8 @@ fun ChatScreen(
             title = if (isWriteMode) "Write with ${appState.assistantName}" else appState.assistantName,
             subtitle = when {
                 isTyping -> "Typing..."
+                currentMood == JoyaMood.PLAYFUL_POUT -> "${currentMood.badgeHindi} · मनाओ ना"
+                currentMood == JoyaMood.SOFT_SMILE -> "${currentMood.badgeHindi} · खुश हूँ"
                 isWriteMode -> "Notes, code, emails & shayari"
                 else -> "Here to help"
             },

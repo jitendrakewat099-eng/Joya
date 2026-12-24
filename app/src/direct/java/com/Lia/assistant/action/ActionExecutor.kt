@@ -12,6 +12,7 @@ import com.Lia.assistant.agent.whatsapp.WhatsAppUnreadStore
 import com.Lia.assistant.voice.AppLockPolicyController
 import com.Lia.assistant.voice.NetworkResilience
 import com.Lia.assistant.voice.OfflineMessageQueue
+import com.Lia.assistant.voice.SingleSendGuard
 import com.Lia.assistant.voice.ZoyaCallHelper
 import kotlinx.coroutines.delay
 import org.json.JSONArray
@@ -88,6 +89,27 @@ object ActionExecutor {
                 val svc = NovaAccessibilityService.instance
                     ?: return JSONObject().put("result", "accessibility_not_enabled")
                 JSONObject().put("result", if (svc.goHome()) "done" else "failed")
+            }
+
+            "lock_screen" -> {
+                val svc = NovaAccessibilityService.instance
+                    ?: return JSONObject()
+                        .put("result", "accessibility_not_enabled")
+                        .put("note", "Enable Accessibility Service once so Joya can lock the screen.")
+                val locked = svc.lockScreenNow()
+                if (locked) {
+                    com.Lia.assistant.voice.ZoyaGlowController.triggerAlert(
+                        "lock_screen_action",
+                        "Screen Locked",
+                        holdMs = 3_500L
+                    )
+                }
+                JSONObject()
+                    .put("result", if (locked) "screen_locked" else "lock_not_supported")
+                    .put(
+                        "honesty_note",
+                        "Unlocking Android always requires your device's Face Unlock, Fingerprint, or PIN (not a custom voiceprint or static photo)."
+                    )
             }
 
             "execute_social_media_task" -> SocialAgentController.startTask(context, args)
@@ -233,18 +255,32 @@ object ActionExecutor {
             }
         }
 
+        val sendGuardKey = phone.ifBlank { name }
+        if (!SingleSendGuard.shared.tryAcquireSend("whatsapp", sendGuardKey, messageText)) {
+            return JSONObject()
+                .put("result", "already_sent_once")
+                .put("recipient", targetLabel)
+                .put("message_text", messageText)
+                .put("note", "This exact message was already dispatched once moments ago; duplicate send blocked.")
+                .put("action_block", actionBlock)
+        }
+
         val opened = CommIntents.openWhatsAppComposer(context, number, messageText)
         if (!opened) {
+            SingleSendGuard.shared.releaseSend("whatsapp", sendGuardKey, messageText)
             return JSONObject()
                 .put("result", "whatsapp_unavailable")
                 .put("action_block", actionBlock)
         }
 
         val svc = NovaAccessibilityService.instance
-            ?: return JSONObject()
-                .put("result", "composer_opened")
-                .put("note", "Enable Accessibility Service once for automatic Send tap and 4-point verification.")
-                .put("action_block", actionBlock)
+            ?: run {
+                SingleSendGuard.shared.releaseSend("whatsapp", sendGuardKey, messageText)
+                return JSONObject()
+                    .put("result", "composer_opened")
+                    .put("note", "Enable Accessibility Service once for automatic Send tap and 4-point verification.")
+                    .put("action_block", actionBlock)
+            }
 
         repeat(8) {
             delay(400L)
@@ -254,11 +290,16 @@ object ActionExecutor {
                     .put("recipient", targetLabel)
                     .put("action_block", actionBlock)
                     .also { sendRes ->
-                        val alertKey = if (sendRes.optBoolean("verified_sent", false)) "auto_reply_sent" else "whatsapp_reply"
+                        val verified = sendRes.optBoolean("verified_sent", false)
+                        if (!verified) {
+                            SingleSendGuard.shared.releaseSend("whatsapp", sendGuardKey, messageText)
+                        }
+                        val alertKey = if (verified) "auto_reply_sent" else "whatsapp_reply"
                         com.Lia.assistant.voice.ZoyaGlowController.triggerAlert(alertKey, targetLabel.take(20), holdMs = 4_000L)
                     }
             }
         }
+        SingleSendGuard.shared.releaseSend("whatsapp", sendGuardKey, messageText)
         return JSONObject()
             .put("result", "composer_opened_send_not_found")
             .put("verified_sent", false)
@@ -357,18 +398,30 @@ object ActionExecutor {
         val svc = NovaAccessibilityService.instance
             ?: return JSONObject().put("result", "accessibility_not_enabled").put("verified_sent", false)
         val message = args.optString("message")
+        val pkg = svc.activePackageName()
+        if (message.isNotBlank() && !SingleSendGuard.shared.tryAcquireSend(pkg.ifBlank { "active_chat" }, pkg.ifBlank { "current" }, message)) {
+            return JSONObject()
+                .put("result", "already_sent_once")
+                .put("verified_sent", false)
+                .put("active_package", pkg)
+                .put("note", "This exact message was already sent once moments ago.")
+        }
         val typeFirst = args.optBoolean("type_first", message.isNotBlank())
         if (typeFirst && message.isNotBlank()) {
             val typed = svc.typeText(message)
             if (!typed) {
+                SingleSendGuard.shared.releaseSend(pkg.ifBlank { "active_chat" }, pkg.ifBlank { "current" }, message)
                 return JSONObject()
                     .put("result", "input_field_not_found")
                     .put("verified_sent", false)
             }
             delay(250L)
         }
-        return svc.tapSendAndVerify(message)
-            .put("active_package", svc.activePackageName())
+        val res = svc.tapSendAndVerify(message)
+        if (!res.optBoolean("verified_sent", false) && message.isNotBlank()) {
+            SingleSendGuard.shared.releaseSend(pkg.ifBlank { "active_chat" }, pkg.ifBlank { "current" }, message)
+        }
+        return res.put("active_package", pkg)
     }
 
     private fun handleGetUnreadMessages(args: JSONObject): JSONObject {
@@ -397,7 +450,17 @@ object ActionExecutor {
                 .put("app", entry.appLabel)
                 .put("note", "This message involves money, OTP, password, bank, or private info. Ask the user for explicit YES before sending.")
         }
+        if (!SingleSendGuard.shared.tryAcquireSend(entry.appLabel, entry.sender, replyText)) {
+            return JSONObject()
+                .put("result", "already_sent_once")
+                .put("sender", entry.sender)
+                .put("app", entry.appLabel)
+                .put("note", "Duplicate notification reply blocked so it is only sent once.")
+        }
         val sent = WhatsAppUnreadStore.sendNotificationReply(context, entry, replyText)
+        if (!sent) {
+            SingleSendGuard.shared.releaseSend(entry.appLabel, entry.sender, replyText)
+        }
         return JSONObject()
             .put("result", if (sent) "reply_sent" else "reply_failed")
             .put("sender", entry.sender)
@@ -470,15 +533,30 @@ object ActionExecutor {
         }
 
         val isWhatsApp = channel.contains("whatsapp")
+        val appKey = if (isWhatsApp) "whatsapp" else "sms"
+        if (message.isNotBlank() && !SingleSendGuard.shared.tryAcquireSend(appKey, lookup.name.ifBlank { lookup.number }, message)) {
+            return JSONObject()
+                .put("result", "already_sent_once")
+                .put("name", lookup.name)
+                .put("channel", appKey)
+                .put("note", "Duplicate send blocked so this message is sent only once.")
+        }
+
         val opened = if (isWhatsApp) {
             CommIntents.openWhatsAppComposer(context, lookup.number, message)
         } else {
             CommIntents.openSmsComposer(context, lookup.number, message)
         }
-        if (!opened) return JSONObject().put("result", "composer_unavailable")
+        if (!opened) {
+            SingleSendGuard.shared.releaseSend(appKey, lookup.name.ifBlank { lookup.number }, message)
+            return JSONObject().put("result", "composer_unavailable")
+        }
 
         val svc = NovaAccessibilityService.instance
-            ?: return JSONObject().put("result", "composer_opened").put("name", lookup.name)
+            ?: run {
+                SingleSendGuard.shared.releaseSend(appKey, lookup.name.ifBlank { lookup.number }, message)
+                return JSONObject().put("result", "composer_opened").put("name", lookup.name)
+            }
 
         repeat(8) {
             delay(400L)
@@ -487,11 +565,15 @@ object ActionExecutor {
             }
             if (svc.findSendButtonNode() != null) {
                 val verify = svc.tapSendAndVerify(message)
+                if (!verify.optBoolean("verified_sent", false)) {
+                    SingleSendGuard.shared.releaseSend(appKey, lookup.name.ifBlank { lookup.number }, message)
+                }
                 return verify
                     .put("name", lookup.name)
-                    .put("channel", if (isWhatsApp) "whatsapp" else "sms")
+                    .put("channel", appKey)
             }
         }
+        SingleSendGuard.shared.releaseSend(appKey, lookup.name.ifBlank { lookup.number }, message)
         return JSONObject()
             .put("result", "composer_opened_send_not_found")
             .put("verified_sent", false)

@@ -4,6 +4,7 @@ import android.content.Context
 import com.Lia.assistant.voice.AppLockPolicyController
 import com.Lia.assistant.voice.NetworkResilience
 import com.Lia.assistant.voice.OfflineMessageQueue
+import com.Lia.assistant.voice.SingleSendGuard
 import com.Lia.assistant.voice.ZoyaCallHelper
 import org.json.JSONObject
 
@@ -59,15 +60,26 @@ object ActionExecutor {
                 } else {
                     when (val lookup = ContactResolver.lookup(context, target)) {
                         is ContactResolver.LookupResult.Found -> {
+                            val appKey = if (channel.contains("whatsapp")) "whatsapp" else "sms"
+                            if (message.isNotBlank() && !SingleSendGuard.shared.tryAcquireSend(appKey, lookup.name.ifBlank { lookup.number }, message)) {
+                                return JSONObject()
+                                    .put("result", "already_sent_once")
+                                    .put("name", lookup.name)
+                                    .put("channel", appKey)
+                                    .put("note", "Duplicate send blocked so this message is opened only once.")
+                            }
                             val opened = if (channel.contains("whatsapp")) {
                                 CommIntents.openWhatsAppComposer(context, lookup.number, message)
                             } else {
                                 CommIntents.openSmsComposer(context, lookup.number, message)
                             }
+                            if (!opened) {
+                                SingleSendGuard.shared.releaseSend(appKey, lookup.name.ifBlank { lookup.number }, message)
+                            }
                             JSONObject()
                                 .put("result", if (opened) "composer_opened" else "composer_unavailable")
                                 .put("name", lookup.name)
-                                .put("channel", if (channel.contains("whatsapp")) "whatsapp" else "sms")
+                                .put("channel", appKey)
                                 .put("note", "User must tap Send.")
                         }
                         ContactResolver.LookupResult.NoPermission -> JSONObject()
@@ -208,7 +220,19 @@ object ActionExecutor {
                     .put("action_block", actionBlock)
             }
         }
+        val sendGuardKey = phone.ifBlank { name }
+        if (!SingleSendGuard.shared.tryAcquireSend("whatsapp", sendGuardKey, messageText)) {
+            return JSONObject()
+                .put("result", "already_sent_once")
+                .put("recipient", targetLabel)
+                .put("message_text", messageText)
+                .put("note", "Duplicate WhatsApp request blocked so it is only opened once.")
+                .put("action_block", actionBlock)
+        }
         val opened = CommIntents.openWhatsAppComposer(context, number, messageText)
+        if (!opened) {
+            SingleSendGuard.shared.releaseSend("whatsapp", sendGuardKey, messageText)
+        }
         return JSONObject()
             .put("result", if (opened) "composer_opened" else "whatsapp_unavailable")
             .put("note", "Google Play edition opens WhatsApp pre-filled so the user taps Send.")
