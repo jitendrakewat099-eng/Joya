@@ -110,6 +110,7 @@ fun SettingsScreen(
             if (event == Lifecycle.Event.ON_RESUME) {
                 hasKey = ApiKeyStore.hasKey(context)
                 keyRemaining = ApiKeyStore.getRemainingLabel(context)
+                appState.refreshAppThemeFromPrefs()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -221,6 +222,28 @@ fun SettingsScreen(
         }
 
         DailyAutomationSection(appState = appState)
+
+        ReliabilityAndCustomSection(appState = appState)
+
+        EverydayAndTrustSection(appState = appState)
+
+        ConnectionAndRulesSection()
+
+        MessageAssistantSection(appState = appState)
+
+        OuterScreenLookSection()
+
+        AppThemeStudioSection(appState = appState)
+
+        AppManagerSection()
+
+        CallFeaturesSection()
+
+        UniversalAppControlSection()
+
+        NetworkAndTouchSection()
+
+        LifeHubSection()
 
         NovaSectionHeader("Voice & Speed")
         NovaGlassCard(elevation = 5.dp) {

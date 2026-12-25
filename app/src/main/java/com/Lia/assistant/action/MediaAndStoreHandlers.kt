@@ -94,12 +94,23 @@ object MediaAndStoreHandlers {
     fun downloadAppFromPlayStore(context: Context, appName: String, confirmed: Boolean): JSONObject {
         val name = appName.trim()
         if (name.isEmpty()) return JSONObject().put("error", "missing_app_name")
+        val blocked = com.Lia.assistant.core.AppManagerCore.isBlockedAppOrQuery(name)
+        if (blocked != null) {
+            return JSONObject()
+                .put("result", "blocked_unsafe_app")
+                .put("app_name", name)
+                .put("warning_hindi", blocked)
+        }
+        val bankingNote = if (com.Lia.assistant.core.AppManagerCore.isBankingOrUpiQuery(name)) {
+            " बैंकिंग/UPI ऐप केवल आधिकारिक Google Play Store या बैंक की असली वेबसाइट से ही लें।"
+        } else ""
         if (!confirmed) {
             ZoyaGlowController.triggerAlert("confirmation_pending", "Confirm $name".take(20), holdMs = 4_000L)
             return JSONObject()
                 .put("result", "confirmation_required")
                 .put("app_name", name)
-                .put("note", "Confirm app name, publisher, and whether it is free or paid before opening Play Store / installing.")
+                .put("ask_hindi", com.Lia.assistant.core.AppManagerCore.formatDownloadConfirmHindi(name) + bankingNote)
+                .put("note", "Confirm app name, developer, size, rating, and whether it is free or paid before opening Play Store.")
         }
         val encoded = URLEncoder.encode(name, Charsets.UTF_8.name())
         val marketIntent = Intent(Intent.ACTION_VIEW, Uri.parse("market://search?q=$encoded&c=apps")).apply {

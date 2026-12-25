@@ -38,7 +38,11 @@ class MainActivity : ComponentActivity() {
             val appState = remember { NovaAppState(applicationContext) }
             var showSplash by remember { mutableStateOf(!SplashSession.played) }
 
-            NovaTheme(mode = appState.themeMode, reducedMotion = appState.reducedMotion) {
+            NovaTheme(
+                mode = appState.themeMode,
+                reducedMotion = appState.reducedMotion,
+                appThemeConfig = appState.appThemeConfig
+            ) {
                 Box(modifier = Modifier.fillMaxSize()) {
                     NovaApp(appState = appState)
 

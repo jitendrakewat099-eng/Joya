@@ -1,10 +1,35 @@
 package com.Lia.assistant.voice
 
 import android.content.Context
+import android.content.Intent
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.Uri
+import android.os.BatteryManager
+import android.os.Build
+import android.os.PowerManager
 import com.Lia.assistant.action.ActionExecutor
+import com.Lia.assistant.action.AppLauncher
+import com.Lia.assistant.action.CommIntents
 import com.Lia.assistant.action.DeviceControlHelper
 import com.Lia.assistant.action.IncomingCallAnnouncer
 import com.Lia.assistant.action.InstalledAppLabelCache
+import com.Lia.assistant.action.MediaAndStoreHandlers
+import com.Lia.assistant.core.ConnectionLogStore
+import com.Lia.assistant.core.CustomCommandStore
+import com.Lia.assistant.core.IstTimeHelper
+import com.Lia.assistant.core.JoyaActionLogAndMemory
+import com.Lia.assistant.core.JoyaHealthCheck
+import com.Lia.assistant.core.OfflineCommandRouter
+import com.Lia.assistant.core.OfflineIntent
+import com.Lia.assistant.core.ResponseLengthPref
+import com.Lia.assistant.core.UserDoNotRulesStore
+import com.Lia.assistant.core.VoiceControlIntent
+import com.Lia.assistant.core.VoiceControlIntentParser
 import com.Lia.assistant.data.ApiKeyStore
 import com.Lia.assistant.data.DetectedLanguage
 import com.Lia.assistant.data.LanguagePreference
@@ -31,7 +56,7 @@ import java.util.concurrent.atomic.AtomicLong
 
 object VoiceSessionManager {
     private const val RECONNECT_DELAY_MS = 1_200L
-    private const val MAX_RECONNECT_ATTEMPTS = 5
+    private const val MAX_FAST_RECONNECT_ATTEMPTS = 6
     private const val PLAYBACK_SILENCE_WATCHDOG_MS = 300L
     private const val VAD_THRESHOLD = 0.045f
 
@@ -58,6 +83,15 @@ object VoiceSessionManager {
     private val _isActive = MutableStateFlow(false)
     val isActive: StateFlow<Boolean> = _isActive.asStateFlow()
 
+    private val _isReconnectingSilently = MutableStateFlow(false)
+    val isReconnectingSilently: StateFlow<Boolean> = _isReconnectingSilently.asStateFlow()
+
+    private val _showQuietConnectingDot = MutableStateFlow(false)
+    val showQuietConnectingDot: StateFlow<Boolean> = _showQuietConnectingDot.asStateFlow()
+
+    private val _powerSaveActive = MutableStateFlow(false)
+    val powerSaveActive: StateFlow<Boolean> = _powerSaveActive.asStateFlow()
+
     private val _lastError = MutableStateFlow<String?>(null)
     val lastError: StateFlow<String?> = _lastError.asStateFlow()
 
@@ -83,10 +117,15 @@ object VoiceSessionManager {
     private var liveClient: GeminiLiveClient? = null
     private var audioIO: LiveAudioIO? = null
     private var reconnectJob: Job? = null
+    private var watchdogJob: Job? = null
+    private var quietDotJob: Job? = null
     private var playbackWatchdogJob: Job? = null
     private var quietTimerJob: Job? = null
     private var quietAckFallbackJob: Job? = null
     private var pickupDetector: PhonePickupDetector? = null
+    private var audioFocusRequest: AudioFocusRequest? = null
+    private var audioFocusListener: AudioManager.OnAudioFocusChangeListener? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     @Volatile
     private var micStartedForEpoch = -1L
@@ -96,6 +135,51 @@ object VoiceSessionManager {
 
     @Volatile
     private var reconnectAttempts = 0
+
+    @Volatile
+    private var everConnectedThisSession = false
+
+    @Volatile
+    private var offlineNotifiedThisDrop = false
+
+    @Volatile
+    private var lowBatteryWarnedThisSession = false
+
+    @Volatile
+    private var thermalThrottled = false
+
+    @Volatile
+    private var audioFocusLostByOtherApp = false
+
+    @Volatile
+    private var sessionStartMs = 0L
+
+    @Volatile
+    private var sessionDisconnectCount = 0
+
+    @Volatile
+    private var lastHeardRawText = ""
+
+    @Volatile
+    private var lastSpokenReply = ""
+
+    @Volatile
+    private var lastToolName = ""
+
+    @Volatile
+    private var lastToolArgsJson = ""
+
+    @Volatile
+    private var pendingTurnOnDrop = ""
+
+    @Volatile
+    private var lastDisconnectStartMs = 0L
+
+    @Volatile
+    private var lastKnownNetworkType = "Unknown"
+
+    @Volatile
+    private var lastDisconnectReason = "reconnect"
 
     fun start(context: Context) {
         val ctx = context.applicationContext
@@ -119,6 +203,9 @@ object VoiceSessionManager {
 
         appContext = ctx
         _isActive.value = true
+        _isReconnectingSilently.value = false
+        _showQuietConnectingDot.value = false
+        _powerSaveActive.value = false
         _lastError.value = null
         _muted.value = false
         _amplitude.value = 0f
@@ -134,12 +221,33 @@ object VoiceSessionManager {
         EchoGuard.reset()
         quietTimerJob?.cancel(); quietTimerJob = null
         quietAckFallbackJob?.cancel(); quietAckFallbackJob = null
+        quietDotJob?.cancel(); quietDotJob = null
         QuietModeController.reset()
         FamilyGreetingController.reset()
         LiveCameraController.resetUserPreference()
         reconnectAttempts = 0
+        everConnectedThisSession = false
+        offlineNotifiedThisDrop = false
+        lowBatteryWarnedThisSession = false
+        thermalThrottled = false
+        audioFocusLostByOtherApp = false
+        sessionStartMs = System.currentTimeMillis()
+        sessionDisconnectCount = 0
+        lastHeardRawText = ""
+        lastSpokenReply = ""
+        lastToolName = ""
+        lastToolArgsJson = ""
+        pendingTurnOnDrop = ""
+        lastDisconnectStartMs = 0L
+        lastKnownNetworkType = NetworkResilience.networkTypeLabel(ctx)
+        lastDisconnectReason = "reconnect"
         isPlayingTurn = false
         micStartedForEpoch = -1L
+        registerAudioFocus(ctx)
+        registerNetworkCallback(ctx)
+        startConnectionWatchdog(ctx)
+
+        scope.launch { runCatching { JoyaHealthCheck.runAndRecord(ctx) } }
 
         syncPickupDetector(ctx)
         IncomingCallAnnouncer.start(ctx) { callerLabel ->
@@ -166,7 +274,8 @@ object VoiceSessionManager {
 
         InstalledAppLabelCache.prewarm(ctx)
 
-        val volume = NovaPreferences.getFloat(ctx, NovaPreferences.Keys.VOICE_VOLUME, 1.0f)
+        val baseVolume = NovaPreferences.getFloat(ctx, NovaPreferences.Keys.VOICE_VOLUME, 1.0f)
+        val volume = effectiveVolume(ctx, baseVolume)
         audioIO = LiveAudioIO(
             onMicChunk = { chunk ->
                 val client = liveClient
@@ -205,12 +314,19 @@ object VoiceSessionManager {
             liveClient?.disconnect()
             liveClient = null
 
-            _state.value = NovaOrbState.CONNECTING
-            _statusText.value = if (isResuming) "Reconnecting..." else "Connecting..."
-
             val personality = PersonalityRepository.getPersonality(ctx)
             val language = PersonalityRepository.getLanguage(ctx)
             val assistantName = PersonalityRepository.getAssistantName(ctx)
+            val silentResume = isResuming && everConnectedThisSession
+            if (silentResume) {
+                _isReconnectingSilently.value = true
+                _state.value = NovaOrbState.LISTENING
+                _statusText.value = "$assistantName is listening..."
+            } else {
+                _isReconnectingSilently.value = false
+                _state.value = NovaOrbState.CONNECTING
+                _statusText.value = "Connecting..."
+            }
             val userName = NovaPreferences.getString(
                 ctx,
                 NovaPreferences.Keys.USER_NAME,
@@ -274,9 +390,12 @@ object VoiceSessionManager {
                 )
             } else null
 
+            val doNotBlock = UserDoNotRulesStore.buildPromptBlock(UserDoNotRulesStore.load(ctx))
+
             val recap = listOfNotNull(
                 resumeNote,
                 if (isResuming) memory.recap() else null,
+                doNotBlock,
                 familyNote,
                 moodNote,
                 AppLockPolicyController.statusNote(ctx),
@@ -285,6 +404,9 @@ object VoiceSessionManager {
                 cameraHint
             ).joinToString("\n").takeIf { it.isNotBlank() }
 
+            val responseLength = ResponseLengthPref.fromStored(
+                NovaPreferences.getString(ctx, NovaPreferences.Keys.RESPONSE_LENGTH_PREF, "NORMAL")
+            )
             val prompt = PersonalityPromptBuilder.build(
                 personality = personality,
                 language = language,
@@ -292,7 +414,8 @@ object VoiceSessionManager {
                 recap = recap,
                 assistantName = assistantName,
                 userName = userName,
-                speechSpeed = speechSpeed
+                speechSpeed = speechSpeed,
+                responseLength = responseLength
             )
 
             val apiKeyRaw = ApiKeyStore.getKey(ctx)
@@ -317,7 +440,20 @@ object VoiceSessionManager {
         override fun onSetupComplete() {
             if (!isCurrent()) return
             LocalTtsFallback.stop()
+            quietDotJob?.cancel()
+            quietDotJob = null
             reconnectAttempts = 0
+            if (lastDisconnectStartMs > 0L) {
+                val recoveryMs = (System.currentTimeMillis() - lastDisconnectStartMs).coerceAtLeast(0L)
+                ConnectionLogStore.record(ctx, lastKnownNetworkType, recoveryMs, lastDisconnectReason)
+                lastDisconnectStartMs = 0L
+                lastDisconnectReason = "reconnect"
+            }
+            lastKnownNetworkType = NetworkResilience.networkTypeLabel(ctx)
+            everConnectedThisSession = true
+            offlineNotifiedThisDrop = false
+            _isReconnectingSilently.value = false
+            _showQuietConnectingDot.value = false
             _lastError.value = null
             _state.value = NovaOrbState.LISTENING
             _statusText.value = "$assistantName is listening..."
@@ -330,6 +466,13 @@ object VoiceSessionManager {
                     _state.value = NovaOrbState.ERROR
                     _statusText.value = "Microphone unavailable"
                 }
+            }
+            val queued = pendingTurnOnDrop.trim()
+            if (queued.isNotEmpty()) {
+                pendingTurnOnDrop = ""
+                liveClient?.sendClientTextTurn(
+                    "Connection dropped briefly right after the user said: \"$queued\". Respond directly to that without repeating greetings."
+                )
             }
             startLiveCameraIfAllowed(ctx)
         }
@@ -357,8 +500,174 @@ object VoiceSessionManager {
 
         override fun onInputTranscript(text: String) {
             if (!isCurrent()) return
-            val clean = text.trim()
+            val corrected = JoyaActionLogAndMemory.applyCorrections(
+                text.trim(),
+                JoyaActionLogAndMemory.loadCorrections(ctx)
+            )
+            val clean = corrected.trim()
             if (clean.isEmpty()) return
+
+            // Thinking fillers ("उम्म", "मतलब", trailing "...") — wait patiently without cutting in
+            if (VoiceControlIntentParser.isThinkingFiller(clean)) return
+
+            // Track exact words heard for "तुमने क्या सुना" before handling intent
+            if (VoiceControlIntentParser.parse(clean) != VoiceControlIntent.WHAT_DID_YOU_HEAR) {
+                lastHeardRawText = clean
+            }
+
+            // Instant local voice controls — zero cloud latency
+            val emergencyKw = NovaPreferences.getString(
+                ctx,
+                NovaPreferences.Keys.EMERGENCY_KEYWORD,
+                "आपातकालीन"
+            )
+            when (VoiceControlIntentParser.parse(clean, emergencyKw)) {
+                VoiceControlIntent.STOP_LISTENING -> {
+                    if (!QuietModeController.isSilencedNow()) {
+                        LocalTtsFallback.speak(ctx, "ठीक है, सुनना बंद कर रही हूँ।")
+                    }
+                    JoyaActionLogAndMemory.recordAction(ctx, "stop_listening", "User stopped listening")
+                    VoiceForegroundService.stop(ctx)
+                    return
+                }
+                VoiceControlIntent.STOP_SPEAKING -> {
+                    LocalTtsFallback.stop()
+                    audioIO?.flushPlayback()
+                    finishPlaybackTurn(assistantName)
+                    return
+                }
+                VoiceControlIntent.WHAT_DID_YOU_HEAR -> {
+                    val heard = lastHeardRawText.trim()
+                    if (heard.isNotEmpty()) {
+                        LocalTtsFallback.speak(ctx, "मैंने यह सुना: $heard")
+                    } else {
+                        LocalTtsFallback.speak(ctx, "अभी तक कुछ साफ़ नहीं सुना गया।")
+                    }
+                    return
+                }
+                VoiceControlIntent.REPEAT_LAST_ACTION -> {
+                    val prevName = lastToolName
+                    val prevArgs = runCatching { JSONObject(lastToolArgsJson) }.getOrNull()
+                    val safeToRepeat = prevName.isNotBlank() &&
+                        prevName !in setOf("send_whatsapp_message", "message_contact", "reply_to_notification", "trigger_emergency_call")
+                    if (safeToRepeat && prevArgs != null) {
+                        scope.launch {
+                            ActionExecutor.execute(ctx, prevName, prevArgs)
+                            JoyaActionLogAndMemory.recordAction(ctx, "repeat_action", prevName)
+                        }
+                        LocalTtsFallback.speak(ctx, "ठीक है, वही काम दोबारा कर रही हूँ।")
+                    } else {
+                        LocalTtsFallback.speak(ctx, "दोहराने के लिए पिछला सुरक्षित काम नहीं मिला।")
+                    }
+                    return
+                }
+                VoiceControlIntent.CORRECTION_NO -> {
+                    memory.clear()
+                }
+                VoiceControlIntent.REPEAT_LAST_REPLY -> {
+                    val last = lastSpokenReply.ifBlank { _lastAssistantTranscript.value }
+                    if (last.isNotBlank()) {
+                        LocalTtsFallback.speak(ctx, last)
+                    } else {
+                        LocalTtsFallback.speak(ctx, "अभी पहले का कोई जवाब नहीं है।")
+                    }
+                    return
+                }
+                VoiceControlIntent.EMERGENCY_TRIGGER -> {
+                    val num = NovaPreferences.getString(
+                        ctx,
+                        NovaPreferences.Keys.EMERGENCY_CONTACT_NUMBER,
+                        ""
+                    ).trim()
+                    val label = NovaPreferences.getString(
+                        ctx,
+                        NovaPreferences.Keys.EMERGENCY_CONTACT_NAME,
+                        "इमरजेंसी संपर्क"
+                    ).ifBlank { "इमरजेंसी संपर्क" }
+                    JoyaActionLogAndMemory.recordAction(ctx, "emergency_trigger", label)
+                    if (num.isNotEmpty()) {
+                        LocalTtsFallback.speak(ctx, "शांत रहिए, $label को तुरंत कॉल लगा रही हूँ।")
+                        CommIntents.placeCallOrDial(ctx, num)
+                    } else {
+                        LocalTtsFallback.speak(ctx, "मदद के लिए तुरंत 112 पर कॉल करें। इमरजेंसी नंबर सेटिंग्स में जोड़ें।")
+                    }
+                    return
+                }
+                VoiceControlIntent.HOW_MANY_DROPS_TODAY -> {
+                    val todayKey = IstTimeHelper.currentIstJson().optString("date_iso", "")
+                    val report = ConnectionLogStore.buildTodayReportHindi(
+                        ConnectionLogStore.load(ctx),
+                        todayKey
+                    )
+                    if (!QuietModeController.isSilencedNow()) {
+                        LocalTtsFallback.speak(ctx, report)
+                    }
+                    return
+                }
+                VoiceControlIntent.FORGET_REQUEST -> {
+                    memory.clear()
+                }
+                VoiceControlIntent.NONE -> Unit
+            }
+
+            // Explicit "ऐसा मत करो" user boundary persisted locally across sessions
+            if (VoiceControlIntentParser.isDoNotRule(clean)) {
+                UserDoNotRulesStore.save(ctx, clean)
+                JoyaActionLogAndMemory.recordAction(ctx, "user_rule_saved", clean.take(60))
+                if (!QuietModeController.isSilencedNow()) {
+                    LocalTtsFallback.speak(ctx, "ठीक है, याद रखूँगी — ऐसा नहीं करूँगी।")
+                }
+                return
+            }
+
+            // Sleep intent reminder cue if an alarm is configured
+            if (VoiceControlIntentParser.isSleepIntent(clean)) {
+                val alarmEnabled = NovaPreferences.getBoolean(ctx, NovaPreferences.Keys.CUSTOM_ALARM_ENABLED, false)
+                val alarmLabel = NovaPreferences.getString(ctx, NovaPreferences.Keys.CUSTOM_ALARM_LABEL, "").trim()
+                if (alarmEnabled && alarmLabel.isNotEmpty() && !QuietModeController.isSilencedNow()) {
+                    liveClient?.sendClientTextTurn(
+                        "User is going to sleep. Reply warmly in one short Hindi line wishing good night and gently confirming the active alarm: \"$alarmLabel\"."
+                    )
+                }
+            }
+
+            // Weak-network instant local acknowledgement for actionable requests (never spam on short nods)
+            if (!QuietModeController.isSilencedNow() &&
+                NetworkResilience.isOnline(ctx) &&
+                NetworkResilience.signalBars(ctx) in 1..2 &&
+                !VoiceControlIntentParser.isShortAffirmation(clean)
+            ) {
+                LocalTtsFallback.speak(ctx, "ठीक है, कर रही हूँ।")
+            }
+
+            // Custom phrase shortcuts (e.g. "घर चलो" -> Maps / App / URL / Call)
+            val customMatch = CustomCommandStore.match(clean, CustomCommandStore.load(ctx))
+            if (customMatch != null && !QuietModeController.isSilencedNow()) {
+                scope.launch {
+                    val handled = executeCustomShortcut(ctx, customMatch.actionType, customMatch.target)
+                    JoyaActionLogAndMemory.recordAction(ctx, "shortcut", "${customMatch.phrase} (${if (handled) "ok" else "fail"})")
+                    if (handled) {
+                        LocalTtsFallback.speak(ctx, "ठीक है, ${customMatch.phrase} खोल रही हूँ।")
+                    } else {
+                        LocalTtsFallback.speak(ctx, "\"${customMatch.phrase}\" शॉर्टकट खुल नहीं पाया — कृपया सेटिंग्स में लक्ष्य जाँचें।")
+                    }
+                }
+                return
+            }
+
+            // Zero-internet offline router + local Q&A cache when genuinely offline
+            if (!NetworkResilience.isOnline(ctx) && !QuietModeController.isSilencedNow()) {
+                if (handleOfflineCommand(ctx, clean)) {
+                    return
+                }
+                JoyaActionLogAndMemory.lookupCachedAnswer(ctx, clean)?.let { cached ->
+                    LocalTtsFallback.speak(ctx, cached)
+                    return
+                }
+                pendingTurnOnDrop = clean
+            } else if (liveClient?.isConnected != true) {
+                pendingTurnOnDrop = clean
+            }
 
             ZoyaGlowPalette.detectGreetingOrWakeAlert(clean)?.let { glow ->
                 ZoyaGlowController.setGlow(
@@ -457,7 +766,11 @@ object VoiceSessionManager {
             }
             val clean = text.trim()
             if (clean.isEmpty()) return
+            lastSpokenReply = clean
             _lastAssistantTranscript.value = clean
+            if (lastHeardRawText.isNotBlank()) {
+                JoyaActionLogAndMemory.cacheAnswer(ctx, lastHeardRawText, clean)
+            }
             memory.add(ConversationMemory.Role.ASSISTANT, clean)
         }
 
@@ -608,7 +921,11 @@ object VoiceSessionManager {
                 val resultJson = if (!licenseCheck.allowed) {
                     JSONObject().put("error", licenseCheck.message)
                 } else {
-                    ActionExecutor.execute(ctx, name, args)
+                    lastToolName = name
+                    lastToolArgsJson = args.toString()
+                    ActionExecutor.execute(ctx, name, args).also { res ->
+                        JoyaActionLogAndMemory.recordAction(ctx, name, res.optString("result", "done"))
+                    }
                 }
                 if (isCurrent()) {
                     liveClient?.sendToolResponse(id, name, resultJson)
@@ -646,9 +963,9 @@ object VoiceSessionManager {
         override fun onError(message: String) {
             if (!isCurrent()) return
             _lastError.value = message
-            if (!NetworkResilience.isOnline(ctx) && !QuietModeController.isSilencedNow()) {
-                val fallbackMsg = "नेटवर्क कमज़ोर है। मैसेज और सर्च सुरक्षित क़तार में हैं।"
-                _lastAssistantTranscript.value = fallbackMsg
+            if (!NetworkResilience.isOnline(ctx) && !QuietModeController.isSilencedNow() && !offlineNotifiedThisDrop) {
+                offlineNotifiedThisDrop = true
+                val fallbackMsg = "नेटवर्क कमज़ोर है। ऑफ़लाइन कमांड चल रहे हैं, कनेक्शन अपने आप जुड़ जाएगा।"
                 LocalTtsFallback.speak(ctx, fallbackMsg)
             }
             scheduleReconnect(ctx)
@@ -690,20 +1007,39 @@ object VoiceSessionManager {
                 if (!_isActive.value) return@withLock
                 if (reconnectJob?.isActive == true) return@withLock
                 reconnectAttempts++
-                if (reconnectAttempts > MAX_RECONNECT_ATTEMPTS) {
-                    _state.value = NovaOrbState.ERROR
-                    val msg = "Connection lost - tap Stop and reopen Voice Mode"
-                    _lastError.value = msg
-                    _statusText.value = msg
-                    if (!QuietModeController.isSilencedNow()) {
-                        LocalTtsFallback.speak(ctx, "कनेक्शन टूट गया है। कृपया दोबारा चालू करें।")
-                    }
-                    return@withLock
-                }
+                sessionDisconnectCount++
                 latencyTracker.incrementReconnect()
-                _state.value = NovaOrbState.CONNECTING
-                _statusText.value = "Reconnecting ($reconnectAttempts/$MAX_RECONNECT_ATTEMPTS)..."
-                val backoffMs = NetworkResilience.exponentialBackoffMs(reconnectAttempts, RECONNECT_DELAY_MS)
+                if (lastDisconnectStartMs == 0L) {
+                    lastDisconnectStartMs = System.currentTimeMillis()
+                    lastKnownNetworkType = NetworkResilience.networkTypeLabel(ctx)
+                }
+                val assistantName = NovaPreferences.getString(
+                    ctx,
+                    NovaPreferences.Keys.ASSISTANT_NAME,
+                    com.Lia.assistant.data.AssistantBrand.NAME
+                ).ifBlank { com.Lia.assistant.data.AssistantBrand.NAME }
+                // Stay calm & silent during background reconnects; show subtle dot ONLY if delay > 3s
+                if (everConnectedThisSession) {
+                    _isReconnectingSilently.value = true
+                    _state.value = NovaOrbState.LISTENING
+                    _statusText.value = "$assistantName is listening..."
+                    if (quietDotJob?.isActive != true) {
+                        quietDotJob = scope.launch {
+                            delay(3_000L)
+                            if (_isActive.value && _isReconnectingSilently.value) {
+                                _showQuietConnectingDot.value = true
+                            }
+                        }
+                    }
+                } else {
+                    _state.value = NovaOrbState.CONNECTING
+                    _statusText.value = "Connecting..."
+                }
+                val backoffMs = if (reconnectAttempts <= MAX_FAST_RECONNECT_ATTEMPTS) {
+                    NetworkResilience.exponentialBackoffMs(reconnectAttempts, RECONNECT_DELAY_MS)
+                } else {
+                    NetworkResilience.MAX_BACKOFF_MS
+                }
                 reconnectJob = scope.launch {
                     delay(backoffMs)
                     if (_isActive.value) {
@@ -713,6 +1049,214 @@ object VoiceSessionManager {
             }
         }
     }
+
+    fun getSessionDiagnosticsLine(): String {
+        val elapsed = if (sessionStartMs > 0L) (System.currentTimeMillis() - sessionStartMs).coerceAtLeast(0L) else 0L
+        return JoyaActionLogAndMemory.formatSessionHealthLine(elapsed, sessionDisconnectCount, _isActive.value)
+    }
+
+    private fun startConnectionWatchdog(ctx: Context) {
+        watchdogJob?.cancel()
+        watchdogJob = scope.launch {
+            while (_isActive.value) {
+                delay(5_000L)
+                if (!_isActive.value) break
+
+                // 1) Check battery < 10% once and enable low-power mode
+                val bm = ctx.getSystemService(BatteryManager::class.java)
+                val pct = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
+                if (pct in 1..9 && !lowBatteryWarnedThisSession) {
+                    lowBatteryWarnedThisSession = true
+                    _powerSaveActive.value = true
+                    if (!QuietModeController.isSilencedNow()) {
+                        LocalTtsFallback.speak(ctx, "बैटरी 10 प्रतिशत से कम है। मैं हल्के मोड पर चल रही हूँ।")
+                    }
+                }
+
+                // 2) Check thermal status on Android 10+ and pause live camera frames if warm
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val pm = ctx.getSystemService(PowerManager::class.java)
+                    val warm = (pm?.currentThermalStatus ?: PowerManager.THERMAL_STATUS_NONE) >=
+                        PowerManager.THERMAL_STATUS_MODERATE
+                    thermalThrottled = warm
+                    _powerSaveActive.value = warm || lowBatteryWarnedThisSession
+                }
+
+                // 3) Quietly prepare reconnect if connection dropped while online
+                if (everConnectedThisSession && liveClient?.isConnected != true && NetworkResilience.isOnline(ctx)) {
+                    scheduleReconnect(ctx)
+                }
+            }
+        }
+    }
+
+    private fun registerAudioFocus(ctx: Context) {
+        val am = ctx.getSystemService(AudioManager::class.java) ?: return
+        val listener = AudioManager.OnAudioFocusChangeListener { focusChange ->
+            when (focusChange) {
+                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
+                AudioManager.AUDIOFOCUS_LOSS -> {
+                    if (!audioFocusLostByOtherApp) {
+                        audioFocusLostByOtherApp = true
+                        audioIO?.flushPlayback()
+                    }
+                }
+                AudioManager.AUDIOFOCUS_GAIN -> {
+                    if (audioFocusLostByOtherApp) {
+                        audioFocusLostByOtherApp = false
+                    }
+                }
+            }
+        }
+        audioFocusListener = listener
+        runCatching {
+            val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                .setOnAudioFocusChangeListener(listener)
+                .build()
+            audioFocusRequest = req
+            am.requestAudioFocus(req)
+        }
+    }
+
+    private fun unregisterAudioFocus(ctx: Context) {
+        val am = ctx.getSystemService(AudioManager::class.java) ?: return
+        runCatching {
+            audioFocusRequest?.let { am.abandonAudioFocusRequest(it) }
+        }
+        audioFocusRequest = null
+        audioFocusListener = null
+    }
+
+    private fun registerNetworkCallback(ctx: Context) {
+        val cm = ctx.getSystemService(ConnectivityManager::class.java) ?: return
+        unregisterNetworkCallback(ctx)
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                if (!_isActive.value) return
+                val hasInternet = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                if (!hasInternet) return
+                val newType = when {
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "Mobile Data"
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "Ethernet"
+                    else -> "Other"
+                }
+                val previous = lastKnownNetworkType
+                if (newType != previous && everConnectedThisSession) {
+                    lastKnownNetworkType = newType
+                    lastDisconnectStartMs = System.currentTimeMillis()
+                    lastDisconnectReason = "network_switch:$previous->$newType"
+                    scope.launch {
+                        if (_isActive.value) {
+                            connectSession(ctx, isResuming = true)
+                        }
+                    }
+                } else {
+                    lastKnownNetworkType = newType
+                }
+            }
+
+            override fun onLost(network: Network) {
+                if (!_isActive.value || !everConnectedThisSession) return
+                if (lastDisconnectStartMs == 0L) {
+                    lastDisconnectStartMs = System.currentTimeMillis()
+                    lastDisconnectReason = "network_lost"
+                }
+            }
+        }
+        networkCallback = callback
+        runCatching { cm.registerDefaultNetworkCallback(callback) }
+    }
+
+    private fun unregisterNetworkCallback(ctx: Context) {
+        val cb = networkCallback ?: return
+        networkCallback = null
+        val cm = ctx.getSystemService(ConnectivityManager::class.java) ?: return
+        runCatching { cm.unregisterNetworkCallback(cb) }
+    }
+
+    fun repeatLastReply(context: Context) {
+        val last = lastSpokenReply.ifBlank { _lastAssistantTranscript.value }
+        if (last.isNotBlank()) {
+            LocalTtsFallback.speak(context.applicationContext, last)
+        }
+    }
+
+    private fun effectiveVolume(ctx: Context, userVolume: Float): Float {
+        val clamped = userVolume.coerceIn(0.1f, 1.0f)
+        val nightQuiet = NovaPreferences.getBoolean(ctx, NovaPreferences.Keys.NIGHT_QUIET_MODE_ENABLED, true)
+        if (!nightQuiet) return clamped
+        val hour = java.time.ZonedDateTime.now(IstTimeHelper.IST_ZONE).hour
+        val isNight = hour >= 22 || hour <= 6
+        return if (isNight) clamped.coerceAtMost(0.55f) else clamped
+    }
+
+    private suspend fun executeCustomShortcut(ctx: Context, actionType: String, target: String): Boolean =
+        when (actionType) {
+            "app" -> AppLauncher.launch(ctx, target) is AppLauncher.Result.Launched
+            "url" -> runCatching {
+                val safeUrl = if (target.startsWith("http://") || target.startsWith("https://")) target else "https://$target"
+                ctx.applicationContext.startActivity(
+                    Intent(Intent.ACTION_VIEW, Uri.parse(safeUrl)).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                )
+                true
+            }.getOrDefault(false)
+            "maps" -> runCatching {
+                ctx.applicationContext.startActivity(
+                    Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=${Uri.encode(target)}")).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                )
+                true
+            }.getOrDefault(false)
+            "call" -> {
+                CommIntents.placeCallOrDial(ctx, target)
+                true
+            }
+            else -> false
+        }
+
+    private fun handleOfflineCommand(ctx: Context, text: String): Boolean =
+        when (OfflineCommandRouter.classify(text)) {
+            OfflineIntent.TIME_IST -> {
+                val spoken = IstTimeHelper.currentIstJson().optString("spoken_hindi")
+                LocalTtsFallback.speak(ctx, spoken)
+                true
+            }
+            OfflineIntent.BATTERY -> {
+                val pct = DeviceControlHelper.getBatteryStatus(ctx).optInt("percent", -1)
+                if (pct >= 0) LocalTtsFallback.speak(ctx, "अभी बैटरी $pct प्रतिशत है।")
+                true
+            }
+            OfflineIntent.STORAGE -> {
+                val free = MediaAndStoreHandlers.getStorageStatus().optString("free_gb", "")
+                if (free.isNotEmpty()) LocalTtsFallback.speak(ctx, "फोन में लगभग $free GB जगह खाली है।")
+                true
+            }
+            OfflineIntent.TORCH_ON -> {
+                DeviceControlHelper.applyDirectOrOpenPanel(ctx, "flashlight", "on")
+                LocalTtsFallback.speak(ctx, "टॉर्च चालू कर दी।")
+                true
+            }
+            OfflineIntent.TORCH_OFF -> {
+                DeviceControlHelper.applyDirectOrOpenPanel(ctx, "flashlight", "off")
+                LocalTtsFallback.speak(ctx, "टॉर्च बंद कर दी।")
+                true
+            }
+            OfflineIntent.REQUIRES_INTERNET -> {
+                LocalTtsFallback.speak(ctx, OfflineCommandRouter.OFFLINE_INTERNET_REQUIRED_HINDI)
+                true
+            }
+            OfflineIntent.NONE -> false
+        }
 
     fun refreshInstructions(context: Context) {
         val ctx = appContext ?: context.applicationContext
@@ -784,6 +1328,7 @@ object VoiceSessionManager {
         if (!_isActive.value) return
         if (QuietModeController.isSilencedNow()) return
         if (LiveCameraController.userPausedCamera.value) return
+        if (_powerSaveActive.value || thermalThrottled) return
         liveClient?.sendVideoFrame(jpeg)
     }
 
@@ -832,6 +1377,10 @@ object VoiceSessionManager {
         _isActive.value = false
         reconnectJob?.cancel()
         reconnectJob = null
+        watchdogJob?.cancel()
+        watchdogJob = null
+        quietDotJob?.cancel()
+        quietDotJob = null
         playbackWatchdogJob?.cancel()
         playbackWatchdogJob = null
         quietTimerJob?.cancel()
@@ -842,7 +1391,13 @@ object VoiceSessionManager {
         FamilyGreetingController.reset()
         pickupDetector?.stop()
         pickupDetector = null
-        appContext?.let { IncomingCallAnnouncer.stop(it) }
+        appContext?.let {
+            IncomingCallAnnouncer.stop(it)
+            unregisterAudioFocus(it)
+            unregisterNetworkCallback(it)
+        }
+        lastDisconnectStartMs = 0L
+        lastDisconnectReason = "reconnect"
         LocalTtsFallback.stop()
         LiveCameraController.stop()
         isPlayingTurn = false
@@ -858,6 +1413,14 @@ object VoiceSessionManager {
 
         EchoGuard.reset()
         memory.clear()
+        _isReconnectingSilently.value = false
+        _showQuietConnectingDot.value = false
+        _powerSaveActive.value = false
+        everConnectedThisSession = false
+        offlineNotifiedThisDrop = false
+        thermalThrottled = false
+        audioFocusLostByOtherApp = false
+        pendingTurnOnDrop = ""
         _amplitude.value = 0f
         _vadActive.value = false
         _muted.value = false

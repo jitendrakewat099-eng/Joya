@@ -55,4 +55,17 @@ object NetworkResilience {
         }
         return if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) 3 else 1
     }
+
+    fun networkTypeLabel(context: Context): String {
+        val cm = context.getSystemService(ConnectivityManager::class.java) ?: return "Offline"
+        val active = cm.activeNetwork ?: return "Offline"
+        val caps = cm.getNetworkCapabilities(active) ?: return "Offline"
+        if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) return "Offline"
+        return when {
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "Mobile Data"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "Ethernet"
+            else -> "Other"
+        }
+    }
 }

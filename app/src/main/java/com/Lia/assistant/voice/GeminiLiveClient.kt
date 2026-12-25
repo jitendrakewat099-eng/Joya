@@ -50,6 +50,10 @@ class GeminiLiveClient(
     @Volatile
     private var closedByClient = false
 
+    @Volatile
+    var isConnected: Boolean = false
+        private set
+
     fun connect(systemInstruction: String, voiceName: String = "Leda") {
         val cleanKey = apiKey.trim()
         if (cleanKey.isEmpty()) {
@@ -78,6 +82,7 @@ class GeminiLiveClient(
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                isConnected = false
                 if (!closedByClient) {
                     val codeInfo = response?.code?.let { " (HTTP $it)" }.orEmpty()
                     val reason = when (response?.code) {
@@ -91,6 +96,7 @@ class GeminiLiveClient(
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                isConnected = false
                 if (!closedByClient) {
                     listener.onClosed()
                 }
@@ -161,6 +167,7 @@ class GeminiLiveClient(
 
     fun disconnect() {
         closedByClient = true
+        isConnected = false
         val ws = webSocket
         webSocket = null
         ws?.close(1000, "Session ended")
@@ -211,6 +218,7 @@ class GeminiLiveClient(
         if (root.has("sessionResumptionUpdate") || root.has("goAway")) return
 
         if (root.has("setupComplete")) {
+            isConnected = true
             listener.onSetupComplete()
         }
 

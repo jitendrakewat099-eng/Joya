@@ -425,7 +425,12 @@ object DeviceControlHelper {
 
     private fun readLocationEnabled(ctx: Context): Boolean = runCatching {
         val lm = ctx.getSystemService(LocationManager::class.java) ?: return false
-        lm.isLocationEnabled
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            lm.isLocationEnabled
+        } else {
+            lm.isProviderEnabled(LocationManager.GPS_PROVIDER) ||
+                lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+        }
     }.getOrDefault(false)
 
     private fun readAirplaneMode(ctx: Context): Boolean = runCatching {

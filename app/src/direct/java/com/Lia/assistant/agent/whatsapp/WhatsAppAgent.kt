@@ -31,6 +31,8 @@ data class UnreadMessageEntry(
 class LiaNotificationListenerService : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         val pkg = sbn?.packageName ?: return
+        if (pkg == packageName) return
+        val category = IncomingMessageClassifier.categoryForPackage(pkg)
         val appLabel = IncomingMessageClassifier.appLabelForPackage(pkg) ?: return
         val notification = sbn.notification ?: return
         val extras = notification.extras ?: return
@@ -56,14 +58,14 @@ class LiaNotificationListenerService : NotificationListenerService() {
             appLabel = appLabel,
             packageName = pkg,
             mediaType = IncomingMessageClassifier.detectMediaType(text),
-            sensitive = IncomingMessageClassifier.isSensitiveMessage(text),
+            sensitive = IncomingMessageClassifier.isSensitiveMessage(text) ||
+                category == com.Lia.assistant.voice.AppCategory.FINANCE_SENSITIVE,
             replyAction = foundAction,
             remoteInput = foundInput
         )
         WhatsAppUnreadStore.add(entry)
         com.Lia.assistant.voice.ZoyaGlowController.triggerForNotificationPackage(pkg, "$appLabel · $title")
 
-        val isWhatsApp = pkg.contains("whatsapp", ignoreCase = true)
         val awayOn = com.Lia.assistant.data.NovaPreferences.getBoolean(
             this,
             com.Lia.assistant.data.NovaPreferences.Keys.AWAY_MODE_ENABLED,
@@ -74,22 +76,78 @@ class LiaNotificationListenerService : NotificationListenerService() {
             com.Lia.assistant.data.NovaPreferences.Keys.WHATSAPP_AUTO_REPLY_ENABLED,
             false
         )
-        if (isWhatsApp && awayOn && autoReplyOn && !entry.sensitive && entry.replyAction != null && entry.remoteInput != null) {
-            if (com.Lia.assistant.voice.AutoReplyGuard.tryAcquire(title, text)) {
-                val sent = WhatsAppUnreadStore.sendNotificationReply(
-                    this,
-                    entry,
-                    com.Lia.assistant.voice.AutoReplyGuard.DEFAULT_FIXED_REPLY
+        val config = com.Lia.assistant.core.MessageAssistantStore.loadConfig(this)
+        val canReply = entry.replyAction != null && entry.remoteInput != null
+        val decision = com.Lia.assistant.core.MessageAssistantStore.evaluateAndCompose(
+            appLabel = appLabel,
+            category = category,
+            sender = title,
+            incomingText = text,
+            canQuickReply = canReply,
+            awayEnabled = awayOn && autoReplyOn,
+            config = config,
+            nowMs = sbn.postTime.takeIf { it > 0L } ?: System.currentTimeMillis()
+        )
+
+        var sentReply = ""
+        var replied = false
+        if ((decision.action == com.Lia.assistant.core.AssistantReplyAction.SEND ||
+                decision.action == com.Lia.assistant.core.AssistantReplyAction.WRAP_UP) &&
+            decision.replyText.isNotBlank() &&
+            com.Lia.assistant.voice.AutoReplyGuard.tryAcquire("$appLabel|$title", text)
+        ) {
+            replied = WhatsAppUnreadStore.sendNotificationReply(this, entry, decision.replyText)
+            if (replied) {
+                sentReply = decision.replyText
+                com.Lia.assistant.voice.ZoyaGlowController.triggerAlert(
+                    "auto_reply_sent",
+                    "$appLabel: ${title.take(12)}",
+                    holdMs = 4_000L
                 )
-                if (sent) {
-                    com.Lia.assistant.voice.ZoyaGlowController.triggerAlert(
-                        "auto_reply_sent",
-                        "Auto-reply: ${title.take(14)}",
-                        holdMs = 4_000L
-                    )
-                }
             }
         }
+
+        if (decision.alertOwnerNow) {
+            com.Lia.assistant.voice.ZoyaGlowController.triggerAlert(
+                "critical_alert",
+                "${decision.riskLevel.labelHindi}: ${title.take(12)}",
+                holdMs = 6_000L,
+                playChime = true
+            )
+            val nightNow = runCatching {
+                val h = java.time.ZonedDateTime.now(com.Lia.assistant.core.IstTimeHelper.IST_ZONE).hour
+                h >= 22 || h <= 6
+            }.getOrDefault(false)
+            val isVeryUrgent = decision.riskLevel == com.Lia.assistant.voice.MessageRiskLevel.THREAT_OR_ABUSE ||
+                decision.riskLevel == com.Lia.assistant.voice.MessageRiskLevel.URGENT ||
+                decision.riskLevel == com.Lia.assistant.voice.MessageRiskLevel.SENSITIVE_MONEY_OTP
+            val quietAllowed = !config.sleepUrgentOnly || !nightNow || isVeryUrgent
+            if (quietAllowed && !com.Lia.assistant.voice.QuietModeController.isSilencedNow()) {
+                com.Lia.assistant.voice.LocalTtsFallback.speak(
+                    this,
+                    "जितेंद्र जी, $appLabel पर $title का ${decision.riskLevel.labelHindi} संदेश आया है।"
+                )
+            }
+        }
+
+        val todayKey = com.Lia.assistant.core.IstTimeHelper.currentIstJson().optString("date_iso", "")
+        val isVip = config.vipSenders.any { title.contains(it, ignoreCase = true) }
+        com.Lia.assistant.core.MessageAssistantStore.recordReport(
+            this,
+            com.Lia.assistant.core.MessageReportEntry(
+                id = "${sbn.postTime}_${appLabel}_${title.hashCode()}",
+                appLabel = appLabel,
+                sender = title,
+                incomingText = text,
+                assistantReply = sentReply,
+                riskLevel = decision.riskLevel,
+                nextStepHindi = decision.nextStepHindi,
+                timestampMs = sbn.postTime.takeIf { it > 0L } ?: System.currentTimeMillis(),
+                dateKeyIst = todayKey,
+                isReplied = replied,
+                isVip = isVip
+            )
+        )
     }
 }
 

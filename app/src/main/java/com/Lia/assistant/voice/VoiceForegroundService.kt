@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import com.Lia.assistant.MainActivity
 import com.Lia.assistant.R
@@ -39,12 +40,15 @@ class VoiceForegroundService : Service() {
         }
     }
 
+    private var wakeLock: PowerManager.WakeLock? = null
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
             VoiceSessionManager.stop()
             OverlayEdgeGlowController.hide()
+            releaseWakeLock()
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
@@ -64,14 +68,35 @@ class VoiceForegroundService : Service() {
             startForeground(NOTIFICATION_ID, notification)
         }
 
+        acquireWakeLockIfLowBatteryOk()
         VoiceSessionManager.start(applicationContext)
         OverlayEdgeGlowController.show(applicationContext)
         return START_STICKY
     }
 
     override fun onDestroy() {
+        releaseWakeLock()
         OverlayEdgeGlowController.hide()
         super.onDestroy()
+    }
+
+    private fun acquireWakeLockIfLowBatteryOk() {
+        runCatching {
+            val pm = getSystemService(PowerManager::class.java) ?: return
+            if (wakeLock?.isHeld == true) return
+            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Joya:AlwaysOnMic").apply {
+                setReferenceCounted(false)
+                // Bounded 30-min lease prevents permanent runaway battery drain
+                acquire(30L * 60_000L)
+            }
+        }
+    }
+
+    private fun releaseWakeLock() {
+        runCatching {
+            wakeLock?.let { if (it.isHeld) it.release() }
+        }
+        wakeLock = null
     }
 
     private fun ensureNotificationChannel(assistantName: String) {

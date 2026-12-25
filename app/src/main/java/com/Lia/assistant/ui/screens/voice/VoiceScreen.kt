@@ -24,10 +24,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Emergency
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
+import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.ThumbDown
+import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.VideocamOff
 import androidx.compose.material3.Icon
@@ -96,8 +100,12 @@ fun VoiceScreen(
     val orbState by VoiceSessionManager.state.collectAsStateWithLifecycle()
     val amplitude by VoiceSessionManager.amplitude.collectAsStateWithLifecycle()
     val muted by VoiceSessionManager.muted.collectAsStateWithLifecycle()
+    val isReconnectingSilently by VoiceSessionManager.isReconnectingSilently.collectAsStateWithLifecycle()
+    val showQuietConnectingDot by VoiceSessionManager.showQuietConnectingDot.collectAsStateWithLifecycle()
+    val lastReply by VoiceSessionManager.lastAssistantTranscript.collectAsStateWithLifecycle()
     val cameraOn by LiveCameraController.isCameraOn.collectAsStateWithLifecycle()
     val userPausedCamera by LiveCameraController.userPausedCamera.collectAsStateWithLifecycle()
+    var feedbackRecordedFor by remember { mutableStateOf("") }
     val reducedMotion = LocalNovaReducedMotion.current
     val tilt by rememberDeviceTilt(enabled = !reducedMotion)
 
@@ -212,6 +220,7 @@ fun VoiceScreen(
         !hasApiKey -> "Add your Gemini API key"
         !hasMicPermission -> "Microphone permission needed"
         muted -> "Microphone is muted"
+        isReconnectingSilently -> "$assistantName is listening..."
         orbState == NovaOrbState.SPEAKING -> "$assistantName is speaking..."
         orbState == NovaOrbState.LISTENING -> "$assistantName is listening..."
         orbState == NovaOrbState.THINKING -> "$assistantName is thinking..."
@@ -305,6 +314,17 @@ fun VoiceScreen(
                         textAlign = TextAlign.Center
                     )
 
+                    if (showQuietConnectingDot && !isUnavailable) {
+                        Spacer(Modifier.height(NovaSpacing.xs))
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(colors.lagoon.copy(alpha = 0.72f))
+                                .testTag("voice_quiet_reconnect_dot")
+                        )
+                    }
+
                     if (!hasApiKey) {
                         Spacer(Modifier.height(NovaSpacing.lg))
                         NovaButton(
@@ -328,6 +348,81 @@ fun VoiceScreen(
                             icon = Icons.Default.Mic,
                             testTag = "voice_allow_mic_button"
                         )
+                    } else if (lastReply.isNotBlank()) {
+                        Spacer(Modifier.height(NovaSpacing.sm))
+                        Text(
+                            text = lastReply.take(180),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = colors.textPrimary,
+                            textAlign = TextAlign.Center,
+                            maxLines = 4,
+                            modifier = Modifier
+                                .padding(horizontal = NovaSpacing.md)
+                                .testTag("voice_large_caption_text")
+                        )
+                        Spacer(Modifier.height(NovaSpacing.xs))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(NovaSpacing.xs),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            IconButton(
+                                onClick = { VoiceSessionManager.repeatLastReply(context) },
+                                modifier = Modifier.testTag("voice_repeat_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Replay,
+                                    contentDescription = "Repeat last reply",
+                                    tint = colors.textSecondary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    com.Lia.assistant.core.ResponseFeedbackStore.record(context, true, lastReply)
+                                    feedbackRecordedFor = "up:$lastReply"
+                                },
+                                modifier = Modifier.testTag("voice_thumb_up_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.ThumbUp,
+                                    contentDescription = "Helpful reply",
+                                    tint = if (feedbackRecordedFor == "up:$lastReply") colors.success else colors.textSecondary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    com.Lia.assistant.core.ResponseFeedbackStore.record(context, false, lastReply)
+                                    feedbackRecordedFor = "down:$lastReply"
+                                },
+                                modifier = Modifier.testTag("voice_thumb_down_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.ThumbDown,
+                                    contentDescription = "Needs improvement",
+                                    tint = if (feedbackRecordedFor == "down:$lastReply") colors.warning else colors.textSecondary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            if (appState.emergencyContactNumber.isNotBlank()) {
+                                IconButton(
+                                    onClick = {
+                                        com.Lia.assistant.action.CommIntents.placeCallOrDial(
+                                            context,
+                                            appState.emergencyContactNumber
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("voice_emergency_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Emergency,
+                                        contentDescription = "Call emergency contact",
+                                        tint = colors.error,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 

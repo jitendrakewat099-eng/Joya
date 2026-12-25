@@ -162,8 +162,56 @@ class NovaAppState(context: Context) {
     )
         private set
 
+    var emergencyKeyword by mutableStateOf(
+        NovaPreferences.getString(appContext, NovaPreferences.Keys.EMERGENCY_KEYWORD, "आपातकालीन")
+            .ifBlank { "आपातकालीन" }
+    )
+        private set
+
+    var emergencyContactName by mutableStateOf(
+        NovaPreferences.getString(appContext, NovaPreferences.Keys.EMERGENCY_CONTACT_NAME, "")
+    )
+        private set
+
+    var emergencyContactNumber by mutableStateOf(
+        NovaPreferences.getString(appContext, NovaPreferences.Keys.EMERGENCY_CONTACT_NUMBER, "")
+    )
+        private set
+
+    var responseLengthPref by mutableStateOf(
+        com.Lia.assistant.core.ResponseLengthPref.fromStored(
+            NovaPreferences.getString(appContext, NovaPreferences.Keys.RESPONSE_LENGTH_PREF, "NORMAL")
+        )
+    )
+        private set
+
+    var nightQuietModeEnabled by mutableStateOf(
+        NovaPreferences.getBoolean(appContext, NovaPreferences.Keys.NIGHT_QUIET_MODE_ENABLED, true)
+    )
+        private set
+
+    var driveModeEnabled by mutableStateOf(
+        NovaPreferences.getBoolean(appContext, NovaPreferences.Keys.DRIVE_MODE_ENABLED, false)
+    )
+        private set
+
+    var saveConversationOptIn by mutableStateOf(
+        NovaPreferences.getBoolean(appContext, NovaPreferences.Keys.SAVE_CONVERSATION_OPT_IN, false)
+    )
+        private set
+
+    var textOnlyWhenMuted by mutableStateOf(
+        NovaPreferences.getBoolean(appContext, NovaPreferences.Keys.TEXT_ONLY_WHEN_MUTED, true)
+    )
+        private set
+
     var hasOnboarded by mutableStateOf(
         NovaPreferences.getBoolean(appContext, NovaPreferences.Keys.HAS_ONBOARDED, false)
+    )
+        private set
+
+    var appThemeConfig by mutableStateOf(
+        com.Lia.assistant.core.AppThemeStudioStore.loadConfig(appContext)
     )
         private set
 
@@ -339,9 +387,68 @@ class NovaAppState(context: Context) {
         NovaPreferences.putBoolean(appContext, NovaPreferences.Keys.WHATSAPP_AUTO_REPLY_ENABLED, enabled)
     }
 
+    fun applyEmergencySettings(keyword: String, contactName: String, contactNumber: String) {
+        val cleanKw = keyword.trim().ifBlank { "आपातकालीन" }.take(32)
+        val cleanName = contactName.trim().take(40)
+        val cleanNumber = contactNumber.trim().take(24)
+        emergencyKeyword = cleanKw
+        emergencyContactName = cleanName
+        emergencyContactNumber = cleanNumber
+        NovaPreferences.putString(appContext, NovaPreferences.Keys.EMERGENCY_KEYWORD, cleanKw)
+        NovaPreferences.putString(appContext, NovaPreferences.Keys.EMERGENCY_CONTACT_NAME, cleanName)
+        NovaPreferences.putString(appContext, NovaPreferences.Keys.EMERGENCY_CONTACT_NUMBER, cleanNumber)
+    }
+
+    fun applyResponseLengthPref(pref: com.Lia.assistant.core.ResponseLengthPref) {
+        responseLengthPref = pref
+        NovaPreferences.putString(appContext, NovaPreferences.Keys.RESPONSE_LENGTH_PREF, pref.name)
+    }
+
+    fun applyNightQuietModeEnabled(enabled: Boolean) {
+        nightQuietModeEnabled = enabled
+        NovaPreferences.putBoolean(appContext, NovaPreferences.Keys.NIGHT_QUIET_MODE_ENABLED, enabled)
+    }
+
+    fun applyDriveModeEnabled(enabled: Boolean) {
+        driveModeEnabled = enabled
+        NovaPreferences.putBoolean(appContext, NovaPreferences.Keys.DRIVE_MODE_ENABLED, enabled)
+    }
+
+    fun applySaveConversationOptIn(enabled: Boolean) {
+        saveConversationOptIn = enabled
+        NovaPreferences.putBoolean(appContext, NovaPreferences.Keys.SAVE_CONVERSATION_OPT_IN, enabled)
+    }
+
+    fun applyTextOnlyWhenMuted(enabled: Boolean) {
+        textOnlyWhenMuted = enabled
+        NovaPreferences.putBoolean(appContext, NovaPreferences.Keys.TEXT_ONLY_WHEN_MUTED, enabled)
+    }
+
     fun applyHasOnboarded(value: Boolean) {
         hasOnboarded = value
         NovaPreferences.putBoolean(appContext, NovaPreferences.Keys.HAS_ONBOARDED, value)
+    }
+
+    fun applyAppThemeConfig(config: com.Lia.assistant.core.AppThemeStudioConfig, pushUndo: Boolean = true) {
+        appThemeConfig = config
+        com.Lia.assistant.core.AppThemeStudioStore.saveConfig(appContext, config, pushUndo = pushUndo)
+    }
+
+    fun undoAppTheme(): com.Lia.assistant.core.AppThemeStudioConfig {
+        val restored = com.Lia.assistant.core.AppThemeStudioStore.undo(appContext)
+            ?: com.Lia.assistant.core.AppThemeStudioStore.resetAll(appContext)
+        appThemeConfig = restored
+        return restored
+    }
+
+    fun resetAppTheme(): com.Lia.assistant.core.AppThemeStudioConfig {
+        val def = com.Lia.assistant.core.AppThemeStudioStore.resetAll(appContext)
+        appThemeConfig = def
+        return def
+    }
+
+    fun refreshAppThemeFromPrefs() {
+        appThemeConfig = com.Lia.assistant.core.AppThemeStudioStore.loadConfig(appContext)
     }
 
     fun applyUpsertConversation(record: ConversationRecord) {

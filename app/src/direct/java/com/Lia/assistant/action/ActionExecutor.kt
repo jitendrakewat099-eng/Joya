@@ -195,6 +195,54 @@ object ActionExecutor {
             )
             "unblock_number" -> MediaAndStoreHandlers.unblockNumber(context, args.optString("number"))
             "get_blocked_numbers" -> MediaAndStoreHandlers.getBlockedNumbers(context)
+            "run_health_check" -> CommonToolHandlers.runHealthCheck(context)
+            "trigger_emergency_call" -> CommonToolHandlers.triggerEmergencyCall(context)
+            "save_custom_command" -> CommonToolHandlers.saveCustomCommand(context, args)
+            "manage_shopping_list" -> CommonToolHandlers.manageShoppingList(context, args)
+            "log_daily_expense" -> CommonToolHandlers.logDailyExpense(context, args)
+            "get_action_log" -> CommonToolHandlers.getActionLog(context)
+            "record_voice_correction" -> CommonToolHandlers.recordVoiceCorrection(context, args)
+            "get_session_diagnostics" -> CommonToolHandlers.getSessionDiagnostics()
+            "get_connection_report" -> CommonToolHandlers.getConnectionReport(context)
+            "save_user_rule" -> CommonToolHandlers.saveUserRule(context, args)
+            "list_user_rules" -> CommonToolHandlers.listUserRules(context)
+            "get_message_reports" -> CommonToolHandlers.getMessageReports(context, args)
+            "set_assistant_away_mode" -> CommonToolHandlers.setAssistantAwayMode(context, args)
+            "manage_assistant_rule" -> CommonToolHandlers.manageAssistantRule(context, args)
+            "clear_message_reports" -> CommonToolHandlers.clearMessageReports(context)
+            "preview_outer_theme" -> CommonToolHandlers.previewOuterTheme(args)
+            "apply_outer_theme" -> CommonToolHandlers.applyOuterTheme(context, args)
+            "undo_outer_theme" -> CommonToolHandlers.undoOuterTheme(context)
+            "set_outer_auto_rotate" -> CommonToolHandlers.setOuterAutoRotate(context, args)
+            "preview_app_theme" -> CommonToolHandlers.previewAppTheme(args)
+            "apply_app_theme" -> CommonToolHandlers.applyAppTheme(context, args)
+            "undo_app_theme" -> CommonToolHandlers.undoAppTheme(context)
+            "reset_app_theme" -> CommonToolHandlers.resetAppTheme(context)
+            "inspect_installed_apps" -> CommonToolHandlers.inspectInstalledApps(context, args)
+            "manage_app_action" -> CommonToolHandlers.manageAppAction(context, args)
+            "check_download_safety" -> CommonToolHandlers.checkDownloadSafety(context, args)
+            "open_chrome_or_downloads" -> CommonToolHandlers.openChromeOrDownloads(context, args)
+            "get_app_recommendations" -> CommonToolHandlers.getAppRecommendations(args)
+            "place_smart_call" -> CommonToolHandlers.placeSmartCall(context, args)
+            "set_call_assistant_mode" -> CommonToolHandlers.setCallAssistantMode(context, args)
+            "manage_call_vip_and_lists" -> CommonToolHandlers.manageCallVipAndLists(context, args)
+            "log_or_list_call_reports" -> CommonToolHandlers.logOrListCallReports(context, args)
+            "check_call_scam_and_audio" -> CommonToolHandlers.checkCallScamAndAudio(context, args)
+            "open_call_system_screen" -> CommonToolHandlers.openCallSystemScreen(context, args)
+            "route_task_to_app" -> CommonToolHandlers.routeTaskToApp(context, args)
+            "check_app_action_safety" -> CommonToolHandlers.checkAppActionSafety(args)
+            "manage_app_control_settings" -> CommonToolHandlers.manageAppControlSettings(context, args)
+            "open_media_or_draft_email" -> CommonToolHandlers.openMediaOrDraftEmail(context, args)
+            "get_network_health" -> com.Lia.assistant.core.NetworkAndTouchToolHandlers.getNetworkHealth(context, args)
+            "manage_network_memory" -> com.Lia.assistant.core.NetworkAndTouchToolHandlers.manageNetworkMemory(context, args)
+            "control_screen_touch" -> DirectTouchController.execute(context, args)
+            "manage_fast_shortcuts" -> com.Lia.assistant.core.NetworkAndTouchToolHandlers.manageFastShortcuts(context, args)
+            "open_phone_tool_screen" -> com.Lia.assistant.core.NetworkAndTouchToolHandlers.openPhoneToolScreen(context, args)
+            "manage_notes_and_reminders" -> com.Lia.assistant.core.LifeHubToolHandlers.manageNotesAndReminders(context, args)
+            "manage_home_and_shopping" -> com.Lia.assistant.core.LifeHubToolHandlers.manageHomeAndShopping(context, args)
+            "manage_money_and_udhar" -> com.Lia.assistant.core.LifeHubToolHandlers.manageMoneyAndUdhar(context, args)
+            "manage_cooking_travel_health" -> com.Lia.assistant.core.LifeHubToolHandlers.manageCookingTravelHealth(context, args)
+            "manage_modes_people_work" -> com.Lia.assistant.core.LifeHubToolHandlers.manageModesPeopleWork(context, args)
             "instagram_action" -> handleInstagramAction(context, args)
             "enforce_app_guard" -> com.Lia.assistant.voice.AppGuardController.executeFromTool(
                 context = context,
@@ -387,30 +435,20 @@ object ActionExecutor {
                 .put("action_block", actionBlock)
 
             "silence" -> {
-                val hasPerm = ContextCompat.checkSelfPermission(context, Manifest.permission.MODIFY_PHONE_STATE) ==
-                    PackageManager.PERMISSION_GRANTED
-                if (hasPerm) {
-                    runCatching { tm?.silenceRinger() }
-                    JSONObject()
-                        .put("result", "ringer_silenced")
-                        .put("announcement", announcement)
-                        .put("action_block", actionBlock)
-                } else {
-                    val audioMgr = context.getSystemService(android.media.AudioManager::class.java)
-                    val silenced = runCatching {
-                        audioMgr?.adjustStreamVolume(
-                            android.media.AudioManager.STREAM_RING,
-                            android.media.AudioManager.ADJUST_MUTE,
-                            0
-                        )
-                        true
-                    }.getOrDefault(false)
-                    JSONObject()
-                        .put("result", if (silenced) "ring_stream_muted" else "dnd_permission_required")
-                        .put("announcement", announcement)
-                        .put("note", "If ringer is still ringing on Android 12+, allow Do Not Disturb access or use side volume button.")
-                        .put("action_block", actionBlock)
-                }
+                val audioMgr = context.getSystemService(android.media.AudioManager::class.java)
+                val silenced = runCatching {
+                    audioMgr?.adjustStreamVolume(
+                        android.media.AudioManager.STREAM_RING,
+                        android.media.AudioManager.ADJUST_MUTE,
+                        0
+                    )
+                    true
+                }.getOrDefault(false)
+                JSONObject()
+                    .put("result", if (silenced) "ring_stream_muted" else "dnd_permission_required")
+                    .put("announcement", announcement)
+                    .put("note", "If ringer is still ringing on Android 12+, allow Do Not Disturb access or use side volume button.")
+                    .put("action_block", actionBlock)
             }
 
             "reject" -> {
