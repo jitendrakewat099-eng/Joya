@@ -428,4 +428,49 @@ class NovaAccessibilityService : AccessibilityService() {
         } else {
             false
         }
+
+    /**
+     * Finds a UI node strictly by configured resource IDs or visible labels/content descriptions.
+     * Never guesses arbitrary screen coordinates.
+     */
+    fun findNodeBySelector(spec: com.Lia.assistant.core.SelectorSpec): AccessibilityNodeInfo? {
+        val root = rootInActiveWindow ?: return null
+        for (id in spec.resourceIds) {
+            val matches = runCatching { root.findAccessibilityNodeInfosByViewId(id) }.getOrNull()
+            val visible = matches?.firstOrNull { it.isVisibleToUser && it.isEnabled }
+            if (visible != null) return visible
+        }
+        for (label in spec.contentLabels) {
+            val found = findNodeByText(label)
+            if (found != null && found.isVisibleToUser) return found
+        }
+        return null
+    }
+
+    fun isAnyLabelVisible(labels: List<String>): Boolean =
+        labels.any { lbl -> findNodeByText(lbl)?.isVisibleToUser == true }
+
+    /**
+     * Dispatches a clean directional swipe gesture using actual display bounds
+     * (e.g. "next_reel" / "up" scrolls to the next reel; "down" scrolls back).
+     */
+    fun performSwipe(direction: String): Boolean {
+        val metrics = resources.displayMetrics
+        val w = metrics.widthPixels.toFloat().coerceAtLeast(300f)
+        val h = metrics.heightPixels.toFloat().coerceAtLeast(400f)
+        val cx = w * 0.5f
+        val (sx, sy, ex, ey) = when (direction.trim().lowercase(Locale.ROOT)) {
+            "up", "next", "next_reel" -> listOf(cx, h * 0.78f, cx, h * 0.22f)
+            "down", "prev", "previous_reel" -> listOf(cx, h * 0.25f, cx, h * 0.78f)
+            "left" -> listOf(w * 0.82f, h * 0.5f, w * 0.18f, h * 0.5f)
+            "right" -> listOf(w * 0.18f, h * 0.5f, w * 0.82f, h * 0.5f)
+            else -> listOf(cx, h * 0.78f, cx, h * 0.22f)
+        }
+        val path = Path().apply {
+            moveTo(sx, sy)
+            lineTo(ex, ey)
+        }
+        val stroke = GestureDescription.StrokeDescription(path, 0, 260)
+        return dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
+    }
 }

@@ -35,9 +35,12 @@ object ActionExecutor {
                 val target = args.optString("target").trim()
                 if (target.isEmpty()) JSONObject().put("error", "missing_target")
                 else when (val lookup = ContactResolver.lookup(context, target)) {
-                    is ContactResolver.LookupResult.Found -> JSONObject()
-                        .put("result", CommIntents.placeCallOrDial(context, lookup.number))
-                        .put("name", lookup.name)
+                    is ContactResolver.LookupResult.Found -> {
+                        com.Lia.assistant.core.FrequentCallersStore.recordCall(context, lookup.name, lookup.number)
+                        JSONObject()
+                            .put("result", CommIntents.placeCallOrDial(context, lookup.number))
+                            .put("name", lookup.name)
+                    }
                     ContactResolver.LookupResult.NoPermission -> JSONObject().put("result", "contacts_permission_required")
                     ContactResolver.LookupResult.NotFound -> JSONObject().put("result", "contact_not_found")
                     is ContactResolver.LookupResult.Ambiguous -> JSONObject().put("result", "contact_ambiguous")
@@ -144,6 +147,55 @@ object ActionExecutor {
                 com.Lia.assistant.voice.ZoyaGlowController.triggerAlert("lock_screen_action", "App Lock", holdMs = 4_000L)
             }
             "web_search" -> com.Lia.assistant.voice.WebSearchService.search(context, args)
+            "get_current_time" -> CommonToolHandlers.getCurrentTime()
+            "set_voice_alarm" -> CommonToolHandlers.setVoiceAlarm(context, args)
+            "cancel_voice_alarm" -> CommonToolHandlers.cancelVoiceAlarm(context)
+            "get_frequent_callers" -> CommonToolHandlers.getFrequentCallers(context)
+            "open_google_search" -> CommonToolHandlers.openGoogleSearch(context, args)
+            "get_storage_status" -> MediaAndStoreHandlers.getStorageStatus()
+            "play_youtube_video" -> {
+                val query = args.optString("query")
+                var res = MediaAndStoreHandlers.openYouTubeQuery(context, query)
+                var attempts = 1
+                while (attempts < 3 && !MediaAndStoreHandlers.isAudioActive(context) && res.optString("result") == "youtube_opened") {
+                    delay(1_200L)
+                    attempts++
+                }
+                res.put("audio_active_verified", MediaAndStoreHandlers.isAudioActive(context))
+                    .put("attempts", attempts)
+            }
+            "play_music" -> {
+                val query = args.optString("query")
+                var res = MediaAndStoreHandlers.playMusicQuery(context, query)
+                var attempts = 1
+                while (attempts < 3 && !MediaAndStoreHandlers.isAudioActive(context) && res.optString("result") == "music_player_opened") {
+                    delay(1_200L)
+                    attempts++
+                }
+                res.put("audio_active_verified", MediaAndStoreHandlers.isAudioActive(context))
+                    .put("attempts", attempts)
+            }
+            "download_app" -> MediaAndStoreHandlers.downloadAppFromPlayStore(
+                context,
+                args.optString("app_name"),
+                args.optBoolean("confirmed", false)
+            )
+            "share_location" -> MediaAndStoreHandlers.shareLocation(
+                context,
+                args.optString("recipient"),
+                args.optBoolean("is_live", false),
+                args.optInt("duration_minutes", 60),
+                args.optBoolean("confirmed", false)
+            )
+            "block_number" -> MediaAndStoreHandlers.blockNumber(
+                context,
+                args.optString("number"),
+                args.optString("label"),
+                args.optBoolean("confirmed", false)
+            )
+            "unblock_number" -> MediaAndStoreHandlers.unblockNumber(context, args.optString("number"))
+            "get_blocked_numbers" -> MediaAndStoreHandlers.getBlockedNumbers(context)
+            "instagram_action" -> handleInstagramAction(context, args)
             "enforce_app_guard" -> com.Lia.assistant.voice.AppGuardController.executeFromTool(
                 context = context,
                 args = args,
@@ -381,12 +433,27 @@ object ActionExecutor {
                 }
             }
 
-            "answer_and_greet" -> JSONObject()
-                .put("result", "in_call_audio_restricted_by_android")
-                .put("announcement", announcement)
-                .put("greeting_script", "Hello, I am Zoya, AI assistant for Jitendra. He cannot talk right now. Please share your message.")
-                .put("note", "Android does not allow normal apps to inject AI voice audio directly inside a live cellular phone call without default-dialer InCallService.")
-                .put("action_block", actionBlock)
+            "answer_and_greet" -> {
+                val hasAnswerPerm = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.ANSWER_PHONE_CALLS
+                ) == PackageManager.PERMISSION_GRANTED
+                val accepted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && hasAnswerPerm) {
+                    runCatching {
+                        tm?.acceptRingingCall()
+                        true
+                    }.getOrDefault(false)
+                } else {
+                    false
+                }
+                JSONObject()
+                    .put("result", if (accepted) "call_answered_no_uplink_audio" else "in_call_audio_restricted_by_android")
+                    .put("call_answered", accepted)
+                    .put("announcement", announcement)
+                    .put("greeting_script", "नमस्ते, मैं जितेंद्र जी का असिस्टेंट हूँ। बताइए, क्या बात है?")
+                    .put("note", "Android does not allow normal apps to inject AI voice audio directly inside a live cellular phone call without default-dialer InCallService.")
+                    .put("action_block", actionBlock)
+            }
 
             else -> JSONObject()
                 .put("result", "unknown_call_action")
@@ -578,5 +645,108 @@ object ActionExecutor {
             .put("result", "composer_opened_send_not_found")
             .put("verified_sent", false)
             .put("name", lookup.name)
+    }
+
+    /**
+     * Executes Instagram / Install actions strictly via configured resource IDs and labels
+     * (`InstagramSelectors`), verifying post-tap state and scrolling once before failing honestly.
+     */
+    private suspend fun handleInstagramAction(context: Context, args: JSONObject): JSONObject {
+        val action = args.optString("action").trim().lowercase()
+        val confirmed = args.optBoolean("confirmed", false)
+        val svc = NovaAccessibilityService.instance
+            ?: return JSONObject()
+                .put("result", "accessibility_not_enabled")
+                .put("action", action)
+                .put("note", "Enable Accessibility Service once so Joya can read and tap buttons safely.")
+
+        return when (action) {
+            "next_reel", "prev_reel" -> {
+                val ok = svc.performSwipe(action)
+                com.Lia.assistant.voice.ZoyaGlowController.triggerAlert("swipe_automation", action, holdMs = 2_000L)
+                JSONObject()
+                    .put("result", if (ok) "swiped" else "swipe_failed")
+                    .put("action", action)
+                    .put("task_format", "कार्य: स्वाइप | ऐप: Instagram | टेक्स्ट: $action")
+            }
+
+            "like_reel" -> {
+                val likeSpec = com.Lia.assistant.core.InstagramSelectors.loadLike(context)
+                if (svc.isAnyLabelVisible(com.Lia.assistant.core.InstagramSelectors.DEFAULT_LIKED_INDICATORS)) {
+                    return JSONObject()
+                        .put("result", "already_liked")
+                        .put("verified", true)
+                        .put("task_format", "कार्य: लाइक | ऐप: Instagram | टेक्स्ट: पहले से लाइक है")
+                }
+                var node = svc.findNodeBySelector(likeSpec)
+                if (node == null) {
+                    svc.scrollScreen("down")
+                    delay(450L)
+                    node = svc.findNodeBySelector(likeSpec)
+                }
+                if (node == null) {
+                    return JSONObject()
+                        .put("result", "like_button_not_found")
+                        .put("verified", false)
+                        .put("note", "Like button not found on screen — scrolled once and stopped without guessing coordinates.")
+                }
+                val tapped = svc.clickNodeOrParent(node)
+                delay(450L)
+                val verified = svc.isAnyLabelVisible(com.Lia.assistant.core.InstagramSelectors.DEFAULT_LIKED_INDICATORS)
+                com.Lia.assistant.voice.ZoyaGlowController.triggerAlert("instagram_dm", "Reel Liked", holdMs = 2_500L)
+                JSONObject()
+                    .put("result", if (verified) "liked_verified" else if (tapped) "tapped_unverified" else "tap_failed")
+                    .put("verified", verified)
+                    .put("task_format", "कार्य: लाइक | ऐप: Instagram | टेक्स्ट: ${if (verified) "लाइक हो गया" else "जाँच लें"}")
+            }
+
+            "share_to_story" -> {
+                if (!confirmed) {
+                    com.Lia.assistant.voice.ZoyaGlowController.triggerAlert("confirmation_pending", "Confirm Story", holdMs = 4_000L)
+                    return JSONObject()
+                        .put("result", "confirmation_required")
+                        .put("action", "share_to_story")
+                        .put("note", "Stories are public. Ask Jitendra for explicit YES, then call again with confirmed=true.")
+                }
+                val shareSpec = com.Lia.assistant.core.InstagramSelectors.loadShare(context)
+                val shareNode = svc.findNodeBySelector(shareSpec)
+                    ?: return JSONObject().put("result", "share_button_not_found").put("verified", false)
+                svc.clickNodeOrParent(shareNode)
+                delay(650L)
+                val storySpec = com.Lia.assistant.core.InstagramSelectors.loadAddToStory(context)
+                val storyNode = svc.findNodeBySelector(storySpec)
+                    ?: return JSONObject().put("result", "add_to_story_button_not_found").put("verified", false)
+                val tapped = svc.clickNodeOrParent(storyNode)
+                JSONObject()
+                    .put("result", if (tapped) "story_editor_opened" else "tap_failed")
+                    .put("task_format", "कार्य: स्टोरी में जोड़ें | ऐप: Instagram | टेक्स्ट: रिव्यू के लिए तैयार")
+            }
+
+            "install_app" -> {
+                if (!confirmed) {
+                    com.Lia.assistant.voice.ZoyaGlowController.triggerAlert("confirmation_pending", "Confirm Install", holdMs = 4_000L)
+                    return JSONObject()
+                        .put("result", "confirmation_required")
+                        .put("action", "install_app")
+                        .put("note", "Ask Jitendra for explicit YES before installing, then call again with confirmed=true.")
+                }
+                val installSpec = com.Lia.assistant.core.InstagramSelectors.loadInstall(context)
+                var node = svc.findNodeBySelector(installSpec)
+                if (node == null) {
+                    svc.scrollScreen("down")
+                    delay(450L)
+                    node = svc.findNodeBySelector(installSpec)
+                }
+                if (node == null) {
+                    return JSONObject().put("result", "install_button_not_found").put("verified", false)
+                }
+                val tapped = svc.clickNodeOrParent(node)
+                JSONObject()
+                    .put("result", if (tapped) "install_tapped" else "tap_failed")
+                    .put("task_format", "कार्य: इंस्टॉल | ऐप: Play Store/Instagram | टेक्स्ट: बटन दबाया गया")
+            }
+
+            else -> JSONObject().put("result", "unknown_instagram_action").put("action", action)
+        }
     }
 }

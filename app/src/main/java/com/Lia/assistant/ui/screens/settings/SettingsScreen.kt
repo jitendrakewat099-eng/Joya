@@ -220,6 +220,8 @@ fun SettingsScreen(
             )
         }
 
+        DailyAutomationSection(appState = appState)
+
         NovaSectionHeader("Voice & Speed")
         NovaGlassCard(elevation = 5.dp) {
             NovaSettingsRow(

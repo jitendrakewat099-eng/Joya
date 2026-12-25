@@ -325,4 +325,149 @@ object ZoyaToolDeclarations {
                     JSONArray().put("trigger_source").put("action").put("auth_status")
                 )
         )
+
+    fun getCurrentTime(): JSONObject = JSONObject()
+        .put("name", "get_current_time")
+        .put(
+            "description",
+            "Read the real current time and date directly from the phone clock in Indian Standard Time (IST). ALWAYS call this when asked for time or date; never guess."
+        )
+
+    fun setVoiceAlarm(): JSONObject = JSONObject()
+        .put("name", "set_voice_alarm")
+        .put(
+            "description",
+            "Schedule a real Android AlarmManager wake alarm that speaks in Hindi TTS even if the app is closed. Pass the spoken time phrase or explicit hour/minute; if AM/PM is unclear, ask the user first."
+        )
+        .put(
+            "parameters",
+            JSONObject()
+                .put("type", "OBJECT")
+                .put(
+                    "properties",
+                    JSONObject()
+                        .put("time_phrase", JSONObject().put("type", "STRING").put("description", "e.g. सुबह 6 बजे, 6:30 am, रात 9 बजे"))
+                        .put("hour_24", JSONObject().put("type", "INTEGER").put("description", "Optional 0-23"))
+                        .put("minute", JSONObject().put("type", "INTEGER").put("description", "Optional 0-59"))
+                )
+                .put("required", JSONArray().put("time_phrase"))
+        )
+
+    fun cancelVoiceAlarm(): JSONObject = JSONObject()
+        .put("name", "cancel_voice_alarm")
+        .put("description", "Cancel the currently scheduled voice wake alarm.")
+
+    fun getFrequentCallers(): JSONObject = JSONObject()
+        .put("name", "get_frequent_callers")
+        .put("description", "Return the user's automatically tracked favorite (पसंदीदा) callers list.")
+
+    fun openGoogleSearch(): JSONObject = JSONObject()
+        .put("name", "open_google_search")
+        .put(
+            "description",
+            "Open Google Search in the browser/app with the user's exact query so they can see results immediately."
+        )
+        .put(
+            "parameters",
+            JSONObject()
+                .put("type", "OBJECT")
+                .put(
+                    "properties",
+                    JSONObject()
+                        .put("query", JSONObject().put("type", "STRING").put("description", "Exact search query"))
+                )
+                .put("required", JSONArray().put("query"))
+        )
+
+    fun getStorageStatus(): JSONObject = JSONObject()
+        .put("name", "get_storage_status")
+        .put("description", "Read real phone storage usage percentage and free GB directly from the device (works offline).")
+
+    fun playYouTubeVideo(): JSONObject = JSONObject()
+        .put("name", "play_youtube_video")
+        .put("description", "Open YouTube and search/play the requested video query. Verify audio is playing and retry up to 3 times if needed.")
+        .put(
+            "parameters",
+            JSONObject()
+                .put("type", "OBJECT")
+                .put("properties", JSONObject().put("query", JSONObject().put("type", "STRING")))
+                .put("required", JSONArray().put("query"))
+        )
+
+    fun playMusic(): JSONObject = JSONObject()
+        .put("name", "play_music")
+        .put("description", "Play a requested song using local offline music player or streaming app.")
+        .put(
+            "parameters",
+            JSONObject()
+                .put("type", "OBJECT")
+                .put("properties", JSONObject().put("query", JSONObject().put("type", "STRING")))
+                .put("required", JSONArray().put("query"))
+        )
+
+    fun downloadApp(): JSONObject = JSONObject()
+        .put("name", "download_app")
+        .put("description", "Open Google Play Store search to download an app after confirming name, publisher, and whether it is free or paid.")
+        .put(
+            "parameters",
+            JSONObject()
+                .put("type", "OBJECT")
+                .put(
+                    "properties",
+                    JSONObject()
+                        .put("app_name", JSONObject().put("type", "STRING"))
+                        .put("confirmed", JSONObject().put("type", "BOOLEAN"))
+                )
+                .put("required", JSONArray().put("app_name"))
+        )
+
+    fun shareLocation(): JSONObject = JSONObject()
+        .put("name", "share_location")
+        .put("description", "Open location sharing UI after explicit confirmation of recipient and live duration (default 60 minutes).")
+        .put(
+            "parameters",
+            JSONObject()
+                .put("type", "OBJECT")
+                .put(
+                    "properties",
+                    JSONObject()
+                        .put("recipient", JSONObject().put("type", "STRING"))
+                        .put("is_live", JSONObject().put("type", "BOOLEAN"))
+                        .put("duration_minutes", JSONObject().put("type", "INTEGER"))
+                        .put("confirmed", JSONObject().put("type", "BOOLEAN"))
+                )
+                .put("required", JSONArray().put("recipient"))
+        )
+
+    fun blockNumber(): JSONObject = JSONObject()
+        .put("name", "block_number")
+        .put("description", "Block a spam/repeat caller number. Always ask explicit confirmation before blocking saved contacts or favorites.")
+        .put(
+            "parameters",
+            JSONObject()
+                .put("type", "OBJECT")
+                .put(
+                    "properties",
+                    JSONObject()
+                        .put("number", JSONObject().put("type", "STRING"))
+                        .put("label", JSONObject().put("type", "STRING"))
+                        .put("confirmed", JSONObject().put("type", "BOOLEAN"))
+                )
+                .put("required", JSONArray().put("number"))
+        )
+
+    fun unblockNumber(): JSONObject = JSONObject()
+        .put("name", "unblock_number")
+        .put("description", "Remove a phone number from the blocked callers list.")
+        .put(
+            "parameters",
+            JSONObject()
+                .put("type", "OBJECT")
+                .put("properties", JSONObject().put("number", JSONObject().put("type", "STRING")))
+                .put("required", JSONArray().put("number"))
+        )
+
+    fun getBlockedNumbers(): JSONObject = JSONObject()
+        .put("name", "get_blocked_numbers")
+        .put("description", "List all currently blocked phone numbers.")
 }

@@ -221,5 +221,29 @@ object LiaToolCatalog {
         put(ZoyaToolDeclarations.setAppLockPolicy())
         put(ZoyaToolDeclarations.webSearch())
         put(ZoyaToolDeclarations.enforceAppGuard())
+        put(ZoyaToolDeclarations.getCurrentTime())
+        put(ZoyaToolDeclarations.setVoiceAlarm())
+        put(ZoyaToolDeclarations.cancelVoiceAlarm())
+        put(ZoyaToolDeclarations.getFrequentCallers())
+        put(ZoyaToolDeclarations.openGoogleSearch())
+        put(ZoyaToolDeclarations.getStorageStatus())
+        put(ZoyaToolDeclarations.playYouTubeVideo())
+        put(ZoyaToolDeclarations.playMusic())
+        put(ZoyaToolDeclarations.downloadApp())
+        put(ZoyaToolDeclarations.shareLocation())
+        put(ZoyaToolDeclarations.blockNumber())
+        put(ZoyaToolDeclarations.unblockNumber())
+        put(ZoyaToolDeclarations.getBlockedNumbers())
+        put(
+            functionDecl(
+                name = "instagram_action",
+                description = "Control Instagram using configured button selectors (no random coordinates). like_reel and next_reel run directly with verification; share_to_story and install_app require confirmed=true after explicit user YES.",
+                params = mapOf(
+                    "action" to "like_reel, next_reel, prev_reel, share_to_story, or install_app",
+                    "confirmed" to "true ONLY after explicit user YES for story/install"
+                ),
+                required = listOf("action")
+            )
+        )
     }
 }

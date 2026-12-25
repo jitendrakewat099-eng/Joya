@@ -36,6 +36,7 @@ object ActionExecutor {
                 } else {
                     when (val lookup = ContactResolver.lookup(context, target)) {
                         is ContactResolver.LookupResult.Found -> {
+                            com.Lia.assistant.core.FrequentCallersStore.recordCall(context, lookup.name, lookup.number)
                             val status = CommIntents.placeCallOrDial(context, lookup.number)
                             JSONObject()
                                 .put("result", status)
@@ -123,6 +124,34 @@ object ActionExecutor {
                     com.Lia.assistant.voice.ZoyaGlowController.triggerAlert("lock_screen_action", "Policy Saved", holdMs = 4_000L)
                 }
             "web_search" -> com.Lia.assistant.voice.WebSearchService.search(context, args)
+            "get_current_time" -> CommonToolHandlers.getCurrentTime()
+            "set_voice_alarm" -> CommonToolHandlers.setVoiceAlarm(context, args)
+            "cancel_voice_alarm" -> CommonToolHandlers.cancelVoiceAlarm(context)
+            "get_frequent_callers" -> CommonToolHandlers.getFrequentCallers(context)
+            "open_google_search" -> CommonToolHandlers.openGoogleSearch(context, args)
+            "get_storage_status" -> MediaAndStoreHandlers.getStorageStatus()
+            "play_youtube_video" -> MediaAndStoreHandlers.openYouTubeQuery(context, args.optString("query"))
+            "play_music" -> MediaAndStoreHandlers.playMusicQuery(context, args.optString("query"))
+            "download_app" -> MediaAndStoreHandlers.downloadAppFromPlayStore(
+                context,
+                args.optString("app_name"),
+                args.optBoolean("confirmed", false)
+            )
+            "share_location" -> MediaAndStoreHandlers.shareLocation(
+                context,
+                args.optString("recipient"),
+                args.optBoolean("is_live", false),
+                args.optInt("duration_minutes", 60),
+                args.optBoolean("confirmed", false)
+            )
+            "block_number" -> MediaAndStoreHandlers.blockNumber(
+                context,
+                args.optString("number"),
+                args.optString("label"),
+                args.optBoolean("confirmed", false)
+            )
+            "unblock_number" -> MediaAndStoreHandlers.unblockNumber(context, args.optString("number"))
+            "get_blocked_numbers" -> MediaAndStoreHandlers.getBlockedNumbers(context)
             "enforce_app_guard" -> com.Lia.assistant.voice.AppGuardController.executeFromTool(
                 context = context,
                 args = args,

@@ -24,6 +24,21 @@ object NovaPreferences {
         const val CONVERSATIONS_JSON = "conversations_json"
         const val PHONE_TOUCH_GREETING = "phone_touch_greeting"
         const val ALWAYS_ON_ENABLED = "always_on_enabled"
+        const val MORNING_GREETING_ENABLED = "morning_greeting_enabled"
+        const val MORNING_GREETING_HOUR = "morning_greeting_hour"
+        const val MORNING_GREETING_MINUTE = "morning_greeting_minute"
+        const val NIGHT_GREETING_ENABLED = "night_greeting_enabled"
+        const val NIGHT_GREETING_HOUR = "night_greeting_hour"
+        const val NIGHT_GREETING_MINUTE = "night_greeting_minute"
+        const val CUSTOM_ALARM_ENABLED = "custom_alarm_enabled"
+        const val CUSTOM_ALARM_HOUR = "custom_alarm_hour"
+        const val CUSTOM_ALARM_MINUTE = "custom_alarm_minute"
+        const val CUSTOM_ALARM_LABEL = "custom_alarm_label"
+        const val AWAY_MODE_ENABLED = "away_mode_enabled"
+        const val WHATSAPP_AUTO_REPLY_ENABLED = "whatsapp_auto_reply_enabled"
+        const val FREQUENT_CALLERS_JSON = "frequent_callers_json"
+        const val BLOCKED_CALLERS_JSON = "blocked_callers_json"
+        const val IG_SELECTORS_JSON = "ig_selectors_json"
     }
 
     private fun prefs(context: Context): SharedPreferences =
@@ -41,6 +56,13 @@ object NovaPreferences {
 
     fun putBoolean(context: Context, key: String, value: Boolean) {
         prefs(context).edit().putBoolean(key, value).apply()
+    }
+
+    fun getInt(context: Context, key: String, default: Int = 0): Int =
+        prefs(context).getInt(key, default)
+
+    fun putInt(context: Context, key: String, value: Int) {
+        prefs(context).edit().putInt(key, value).apply()
     }
 
     fun getFloat(context: Context, key: String, default: Float = 0f): Float =

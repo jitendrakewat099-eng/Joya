@@ -1,0 +1,200 @@
+package com.Lia.assistant.action
+
+import android.content.Context
+import android.content.Intent
+import android.media.AudioManager
+import android.net.Uri
+import android.os.Environment
+import android.os.StatFs
+import android.provider.MediaStore
+import com.Lia.assistant.core.BlockedCallersStore
+import com.Lia.assistant.core.FrequentCallersStore
+import com.Lia.assistant.voice.ZoyaGlowController
+import org.json.JSONObject
+import java.net.URLEncoder
+import java.util.Locale
+
+/**
+ * Shared real Android handlers for storage percentage, YouTube/local music launch,
+ * Play Store download (confirmation-first), privacy-gated location sharing, and blocked callers.
+ */
+object MediaAndStoreHandlers {
+    fun getStorageStatus(): JSONObject = runCatching {
+        val stat = StatFs(Environment.getDataDirectory().path)
+        val totalBytes = stat.totalBytes.coerceAtLeast(1L)
+        val freeBytes = stat.availableBytes.coerceAtLeast(0L)
+        val usedBytes = (totalBytes - freeBytes).coerceAtLeast(0L)
+        val usedPct = ((usedBytes * 100.0) / totalBytes).toInt().coerceIn(0, 100)
+        val totalGb = String.format(Locale.US, "%.1f", totalBytes / 1_073_741_824.0)
+        val freeGb = String.format(Locale.US, "%.1f", freeBytes / 1_073_741_824.0)
+        JSONObject()
+            .put("result", "ok")
+            .put("used_percent", usedPct)
+            .put("free_percent", 100 - usedPct)
+            .put("total_gb", totalGb)
+            .put("free_gb", freeGb)
+            .put("spoken_hindi", "स्टोरेज $usedPct% भरा है, $freeGb GB खाली है।")
+    }.getOrElse {
+        JSONObject().put("result", "storage_unavailable")
+    }
+
+    fun isAudioActive(context: Context): Boolean = runCatching {
+        context.getSystemService(AudioManager::class.java)?.isMusicActive == true
+    }.getOrDefault(false)
+
+    fun openYouTubeQuery(context: Context, query: String): JSONObject {
+        val q = query.trim()
+        if (q.isEmpty()) return JSONObject().put("error", "missing_query")
+        val encoded = URLEncoder.encode(q, Charsets.UTF_8.name())
+        val ytIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=$encoded")).apply {
+            setPackage("com.google.android.youtube")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val launchedApp = runCatching {
+            context.applicationContext.startActivity(ytIntent)
+            true
+        }.getOrDefault(false)
+        if (!launchedApp) {
+            val webIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=$encoded")).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            val openedWeb = runCatching {
+                context.applicationContext.startActivity(webIntent)
+                true
+            }.getOrDefault(false)
+            if (!openedWeb) {
+                return JSONObject().put("result", "youtube_unavailable").put("query", q)
+            }
+        }
+        return JSONObject()
+            .put("result", "youtube_opened")
+            .put("query", q)
+            .put("audio_active_now", isAudioActive(context))
+            .put("task_format", "कार्य: वीडियो खोलना | ऐप: YouTube | टेक्स्ट: $q")
+    }
+
+    fun playMusicQuery(context: Context, query: String): JSONObject {
+        val q = query.trim()
+        val intent = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
+            putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*")
+            putExtra(android.app.SearchManager.QUERY, q)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val opened = runCatching {
+            context.applicationContext.startActivity(intent)
+            true
+        }.getOrDefault(false)
+        return JSONObject()
+            .put("result", if (opened) "music_player_opened" else "music_player_unavailable")
+            .put("query", q)
+            .put("audio_active_now", isAudioActive(context))
+            .put("note", if (opened) "Works with local offline music players or Spotify/YT Music." else "No default music player handled the search intent.")
+    }
+
+    fun downloadAppFromPlayStore(context: Context, appName: String, confirmed: Boolean): JSONObject {
+        val name = appName.trim()
+        if (name.isEmpty()) return JSONObject().put("error", "missing_app_name")
+        if (!confirmed) {
+            ZoyaGlowController.triggerAlert("confirmation_pending", "Confirm $name".take(20), holdMs = 4_000L)
+            return JSONObject()
+                .put("result", "confirmation_required")
+                .put("app_name", name)
+                .put("note", "Confirm app name, publisher, and whether it is free or paid before opening Play Store / installing.")
+        }
+        val encoded = URLEncoder.encode(name, Charsets.UTF_8.name())
+        val marketIntent = Intent(Intent.ACTION_VIEW, Uri.parse("market://search?q=$encoded&c=apps")).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val openedMarket = runCatching {
+            context.applicationContext.startActivity(marketIntent)
+            true
+        }.getOrDefault(false)
+        if (!openedMarket) {
+            val webIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/search?q=$encoded&c=apps")).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            val openedWeb = runCatching {
+                context.applicationContext.startActivity(webIntent)
+                true
+            }.getOrDefault(false)
+            if (!openedWeb) return JSONObject().put("result", "play_store_unavailable")
+        }
+        return JSONObject()
+            .put("result", "play_store_opened")
+            .put("app_name", name)
+            .put("honesty_note", "Verify publisher name and price on Play Store before tapping Install. Unknown APK sideloading is disabled for safety.")
+    }
+
+    fun shareLocation(
+        context: Context,
+        recipient: String,
+        isLive: Boolean,
+        durationMinutes: Int,
+        confirmed: Boolean
+    ): JSONObject {
+        val cleanRecipient = recipient.trim()
+        val safeDuration = if (durationMinutes <= 0) 60 else durationMinutes.coerceIn(5, 480)
+        if (!confirmed) {
+            ZoyaGlowController.triggerAlert("confirmation_pending", "Location Share", holdMs = 4_500L)
+            return JSONObject()
+                .put("result", "confirmation_required")
+                .put("recipient", cleanRecipient)
+                .put("is_live", isLive)
+                .put("duration_minutes", safeDuration)
+                .put("note", "Location is private. Confirm recipient name and duration ($safeDuration minutes) explicitly before sharing.")
+        }
+        // Open Google Maps / location sharing UI safely without silent background GPS tracking
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=")).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val opened = runCatching {
+            context.applicationContext.startActivity(intent)
+            true
+        }.getOrDefault(false)
+        return JSONObject()
+            .put("result", if (opened) "location_picker_opened" else "maps_unavailable")
+            .put("recipient", cleanRecipient)
+            .put("is_live", isLive)
+            .put("duration_minutes", safeDuration)
+            .put("note", "Confirm the pin/share button inside Maps or WhatsApp to complete location sharing.")
+    }
+
+    fun blockNumber(context: Context, number: String, label: String, confirmed: Boolean): JSONObject {
+        val cleanNum = number.trim()
+        if (cleanNum.isEmpty()) return JSONObject().put("error", "missing_number")
+        val norm = BlockedCallersStore.normalizeNumber(cleanNum)
+        val isFav = FrequentCallersStore.getFavorites(context).any {
+            BlockedCallersStore.normalizeNumber(it.number) == norm
+        }
+        val isSaved = runCatching {
+            ContactResolver.lookup(context, cleanNum) is ContactResolver.LookupResult.Found
+        }.getOrDefault(false)
+
+        if ((isFav || isSaved) && !confirmed) {
+            return JSONObject()
+                .put("result", "confirmation_required_saved_contact")
+                .put("number", cleanNum)
+                .put("note", "यह नंबर आपके सेव कॉन्टैक्ट/पसंदीदा लिस्ट में है। ब्लॉक करने से पहले हाँ पूछें।")
+        }
+        BlockedCallersStore.block(context, cleanNum, label, reason = "user_command")
+        return JSONObject()
+            .put("result", "number_blocked")
+            .put("number", cleanNum)
+            .put("label", label.ifBlank { cleanNum })
+    }
+
+    fun unblockNumber(context: Context, number: String): JSONObject {
+        BlockedCallersStore.unblock(context, number)
+        return JSONObject()
+            .put("result", "number_unblocked")
+            .put("number", number)
+    }
+
+    fun getBlockedNumbers(context: Context): JSONObject {
+        val items = BlockedCallersStore.getBlocked(context)
+        return JSONObject()
+            .put("result", "ok")
+            .put("count", items.size)
+            .put("blocked", BlockedCallersStore.toJsonArray(items))
+    }
+}

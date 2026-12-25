@@ -62,6 +62,34 @@ class LiaNotificationListenerService : NotificationListenerService() {
         )
         WhatsAppUnreadStore.add(entry)
         com.Lia.assistant.voice.ZoyaGlowController.triggerForNotificationPackage(pkg, "$appLabel · $title")
+
+        val isWhatsApp = pkg.contains("whatsapp", ignoreCase = true)
+        val awayOn = com.Lia.assistant.data.NovaPreferences.getBoolean(
+            this,
+            com.Lia.assistant.data.NovaPreferences.Keys.AWAY_MODE_ENABLED,
+            false
+        )
+        val autoReplyOn = com.Lia.assistant.data.NovaPreferences.getBoolean(
+            this,
+            com.Lia.assistant.data.NovaPreferences.Keys.WHATSAPP_AUTO_REPLY_ENABLED,
+            false
+        )
+        if (isWhatsApp && awayOn && autoReplyOn && !entry.sensitive && entry.replyAction != null && entry.remoteInput != null) {
+            if (com.Lia.assistant.voice.AutoReplyGuard.tryAcquire(title, text)) {
+                val sent = WhatsAppUnreadStore.sendNotificationReply(
+                    this,
+                    entry,
+                    com.Lia.assistant.voice.AutoReplyGuard.DEFAULT_FIXED_REPLY
+                )
+                if (sent) {
+                    com.Lia.assistant.voice.ZoyaGlowController.triggerAlert(
+                        "auto_reply_sent",
+                        "Auto-reply: ${title.take(14)}",
+                        holdMs = 4_000L
+                    )
+                }
+            }
+        }
     }
 }
 

@@ -102,6 +102,66 @@ class NovaAppState(context: Context) {
     )
         private set
 
+    var morningGreetingEnabled by mutableStateOf(
+        NovaPreferences.getBoolean(appContext, NovaPreferences.Keys.MORNING_GREETING_ENABLED, false)
+    )
+        private set
+
+    var morningGreetingHour by mutableStateOf(
+        NovaPreferences.getInt(appContext, NovaPreferences.Keys.MORNING_GREETING_HOUR, 7)
+    )
+        private set
+
+    var morningGreetingMinute by mutableStateOf(
+        NovaPreferences.getInt(appContext, NovaPreferences.Keys.MORNING_GREETING_MINUTE, 0)
+    )
+        private set
+
+    var nightGreetingEnabled by mutableStateOf(
+        NovaPreferences.getBoolean(appContext, NovaPreferences.Keys.NIGHT_GREETING_ENABLED, false)
+    )
+        private set
+
+    var nightGreetingHour by mutableStateOf(
+        NovaPreferences.getInt(appContext, NovaPreferences.Keys.NIGHT_GREETING_HOUR, 22)
+    )
+        private set
+
+    var nightGreetingMinute by mutableStateOf(
+        NovaPreferences.getInt(appContext, NovaPreferences.Keys.NIGHT_GREETING_MINUTE, 30)
+    )
+        private set
+
+    var customAlarmEnabled by mutableStateOf(
+        NovaPreferences.getBoolean(appContext, NovaPreferences.Keys.CUSTOM_ALARM_ENABLED, false)
+    )
+        private set
+
+    var customAlarmHour by mutableStateOf(
+        NovaPreferences.getInt(appContext, NovaPreferences.Keys.CUSTOM_ALARM_HOUR, 6)
+    )
+        private set
+
+    var customAlarmMinute by mutableStateOf(
+        NovaPreferences.getInt(appContext, NovaPreferences.Keys.CUSTOM_ALARM_MINUTE, 0)
+    )
+        private set
+
+    var customAlarmLabel by mutableStateOf(
+        NovaPreferences.getString(appContext, NovaPreferences.Keys.CUSTOM_ALARM_LABEL, "")
+    )
+        private set
+
+    var awayModeEnabled by mutableStateOf(
+        NovaPreferences.getBoolean(appContext, NovaPreferences.Keys.AWAY_MODE_ENABLED, false)
+    )
+        private set
+
+    var whatsappAutoReplyEnabled by mutableStateOf(
+        NovaPreferences.getBoolean(appContext, NovaPreferences.Keys.WHATSAPP_AUTO_REPLY_ENABLED, false)
+    )
+        private set
+
     var hasOnboarded by mutableStateOf(
         NovaPreferences.getBoolean(appContext, NovaPreferences.Keys.HAS_ONBOARDED, false)
     )
@@ -212,6 +272,71 @@ class NovaAppState(context: Context) {
     fun applyAlwaysOnEnabled(enabled: Boolean) {
         alwaysOnEnabled = enabled
         NovaPreferences.putBoolean(appContext, NovaPreferences.Keys.ALWAYS_ON_ENABLED, enabled)
+    }
+
+    fun applyMorningGreeting(enabled: Boolean, hour: Int = morningGreetingHour, minute: Int = morningGreetingMinute) {
+        val h = hour.coerceIn(0, 23)
+        val m = minute.coerceIn(0, 59)
+        morningGreetingEnabled = enabled
+        morningGreetingHour = h
+        morningGreetingMinute = m
+        NovaPreferences.putBoolean(appContext, NovaPreferences.Keys.MORNING_GREETING_ENABLED, enabled)
+        NovaPreferences.putInt(appContext, NovaPreferences.Keys.MORNING_GREETING_HOUR, h)
+        NovaPreferences.putInt(appContext, NovaPreferences.Keys.MORNING_GREETING_MINUTE, m)
+        com.Lia.assistant.core.JoyaAlarmScheduler.syncDailyGreetings(
+            appContext,
+            morningEnabled = enabled,
+            morningHour = h,
+            morningMinute = m,
+            nightEnabled = nightGreetingEnabled,
+            nightHour = nightGreetingHour,
+            nightMinute = nightGreetingMinute
+        )
+    }
+
+    fun applyNightGreeting(enabled: Boolean, hour: Int = nightGreetingHour, minute: Int = nightGreetingMinute) {
+        val h = hour.coerceIn(0, 23)
+        val m = minute.coerceIn(0, 59)
+        nightGreetingEnabled = enabled
+        nightGreetingHour = h
+        nightGreetingMinute = m
+        NovaPreferences.putBoolean(appContext, NovaPreferences.Keys.NIGHT_GREETING_ENABLED, enabled)
+        NovaPreferences.putInt(appContext, NovaPreferences.Keys.NIGHT_GREETING_HOUR, h)
+        NovaPreferences.putInt(appContext, NovaPreferences.Keys.NIGHT_GREETING_MINUTE, m)
+        com.Lia.assistant.core.JoyaAlarmScheduler.syncDailyGreetings(
+            appContext,
+            morningEnabled = morningGreetingEnabled,
+            morningHour = morningGreetingHour,
+            morningMinute = morningGreetingMinute,
+            nightEnabled = enabled,
+            nightHour = h,
+            nightMinute = m
+        )
+    }
+
+    fun refreshCustomAlarmFromPrefs() {
+        customAlarmEnabled = NovaPreferences.getBoolean(appContext, NovaPreferences.Keys.CUSTOM_ALARM_ENABLED, false)
+        customAlarmHour = NovaPreferences.getInt(appContext, NovaPreferences.Keys.CUSTOM_ALARM_HOUR, 6)
+        customAlarmMinute = NovaPreferences.getInt(appContext, NovaPreferences.Keys.CUSTOM_ALARM_MINUTE, 0)
+        customAlarmLabel = NovaPreferences.getString(appContext, NovaPreferences.Keys.CUSTOM_ALARM_LABEL, "")
+    }
+
+    fun cancelCustomAlarm() {
+        customAlarmEnabled = false
+        customAlarmLabel = ""
+        NovaPreferences.putBoolean(appContext, NovaPreferences.Keys.CUSTOM_ALARM_ENABLED, false)
+        NovaPreferences.putString(appContext, NovaPreferences.Keys.CUSTOM_ALARM_LABEL, "")
+        com.Lia.assistant.core.JoyaAlarmScheduler.cancel(appContext, com.Lia.assistant.core.JoyaAlarmType.VOICE_ALARM)
+    }
+
+    fun applyAwayModeEnabled(enabled: Boolean) {
+        awayModeEnabled = enabled
+        NovaPreferences.putBoolean(appContext, NovaPreferences.Keys.AWAY_MODE_ENABLED, enabled)
+    }
+
+    fun applyWhatsAppAutoReplyEnabled(enabled: Boolean) {
+        whatsappAutoReplyEnabled = enabled
+        NovaPreferences.putBoolean(appContext, NovaPreferences.Keys.WHATSAPP_AUTO_REPLY_ENABLED, enabled)
     }
 
     fun applyHasOnboarded(value: Boolean) {

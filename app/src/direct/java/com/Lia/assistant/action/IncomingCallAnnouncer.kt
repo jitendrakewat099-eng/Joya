@@ -39,6 +39,34 @@ object IncomingCallAnnouncer {
                 @Suppress("DEPRECATION")
                 val rawNumber = intent.getStringExtra(TelephonyManager.EXTRA_INCOMING_NUMBER).orEmpty()
                 val label = resolveCallerLabel(ctx, rawNumber)
+                val isSaved = rawNumber.isNotBlank() &&
+                    ContactResolver.lookup(ctx, rawNumber) is ContactResolver.LookupResult.Found
+                val norm = com.Lia.assistant.core.BlockedCallersStore.normalizeNumber(rawNumber)
+                val isFav = norm.isNotEmpty() && com.Lia.assistant.core.FrequentCallersStore.getFavorites(ctx)
+                    .any { com.Lia.assistant.core.BlockedCallersStore.normalizeNumber(it.number) == norm }
+
+                val alreadyBlocked = com.Lia.assistant.core.BlockedCallersStore.isBlocked(ctx, rawNumber)
+                val autoBlocked = !alreadyBlocked &&
+                    com.Lia.assistant.core.BlockedCallersStore.recordIncomingRingAndShouldAutoBlock(
+                        number = rawNumber,
+                        isSavedContact = isSaved,
+                        isFavorite = isFav
+                    )
+                if (autoBlocked && rawNumber.isNotBlank()) {
+                    com.Lia.assistant.core.BlockedCallersStore.block(ctx, rawNumber, label, reason = "repeat_unknown_caller")
+                }
+
+                if (alreadyBlocked || autoBlocked) {
+                    val hasAnswerPerm = ContextCompat.checkSelfPermission(
+                        ctx,
+                        Manifest.permission.ANSWER_PHONE_CALLS
+                    ) == PackageManager.PERMISSION_GRANTED
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && hasAnswerPerm) {
+                        runCatching { ctx.getSystemService(android.telecom.TelecomManager::class.java)?.endCall() }
+                    }
+                    onRinging("ब्लॉक किया गया नंबर: $label")
+                    return
+                }
                 onRinging(label)
             }
         }

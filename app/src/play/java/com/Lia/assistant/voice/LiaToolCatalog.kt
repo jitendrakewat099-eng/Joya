@@ -101,5 +101,18 @@ object LiaToolCatalog {
         put(ZoyaToolDeclarations.setAppLockPolicy())
         put(ZoyaToolDeclarations.webSearch())
         put(ZoyaToolDeclarations.enforceAppGuard())
+        put(ZoyaToolDeclarations.getCurrentTime())
+        put(ZoyaToolDeclarations.setVoiceAlarm())
+        put(ZoyaToolDeclarations.cancelVoiceAlarm())
+        put(ZoyaToolDeclarations.getFrequentCallers())
+        put(ZoyaToolDeclarations.openGoogleSearch())
+        put(ZoyaToolDeclarations.getStorageStatus())
+        put(ZoyaToolDeclarations.playYouTubeVideo())
+        put(ZoyaToolDeclarations.playMusic())
+        put(ZoyaToolDeclarations.downloadApp())
+        put(ZoyaToolDeclarations.shareLocation())
+        put(ZoyaToolDeclarations.blockNumber())
+        put(ZoyaToolDeclarations.unblockNumber())
+        put(ZoyaToolDeclarations.getBlockedNumbers())
     }
 }
