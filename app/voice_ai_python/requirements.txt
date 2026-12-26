@@ -1,0 +1,19 @@
+# 24/7 Always-On Voice AI Assistant (Gemini Multimodal Live API)
+google-genai>=1.0.0
+websockets>=13.0
+python-dotenv>=1.0.1
+
+# Audio I/O & Signal Processing
+pyaudio>=0.2.14
+numpy>=1.26.4
+
+# Local Wake Word (free, offline, low CPU)
+openwakeword>=0.6.0
+
+# Smart VAD (Voice Activity Detection)
+torch>=2.2.0
+silero-vad>=5.1.2
+
+# Optional software AEC (if OS/hardware AEC is unavailable)
+# On Linux/macOS you can also route audio through PulseAudio/PipeWire module-echo-cancel
+# webrtc-noise-gain>=1.2.3

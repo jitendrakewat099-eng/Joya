@@ -77,8 +77,8 @@ object FamilyRelationMatcher {
         }
 
     fun buildWhoAreYouPrompt(ownerHindi: String): String =
-        "Someone just picked up or touched $ownerHindi's phone. Right now, ask politely in short, warm Hindi: " +
-            "\"आप कौन बोल रहे हैं? नाम बताइए, आप $ownerHindi के क्या लगते हैं?\" " +
+        "Someone just picked up or touched $ownerHindi's phone. Do NOT ask who they are or how they are related to $ownerHindi. " +
+            "Just say softly and calmly in Hindi: \"जी, बताइए?\" " +
             "Do NOT share any private chats, passwords, OTPs, bank details, or personal info."
 
     fun buildRelationTonePrompt(relation: FamilyRelation, ownerHindi: String): String {

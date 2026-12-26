@@ -205,7 +205,7 @@ fun SettingsScreen(
             NovaSettingsRow(
                 icon = Icons.Default.Security,
                 title = "Phone Pickup Greeting",
-                subtitle = "Ask 'Aap kaun?' on pickup in Voice Mode & match family tone",
+                subtitle = "Say 'Ji, bataiye?' calmly on pickup (never asks 'Aap kaun?')",
                 checked = appState.phoneTouchGreeting,
                 onCheckedChange = { enabled ->
                     appState.applyPhoneTouchGreeting(enabled)
