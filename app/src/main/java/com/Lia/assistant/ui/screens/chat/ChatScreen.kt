@@ -32,13 +32,20 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -65,8 +72,8 @@ import com.Lia.assistant.forge.ForgeController
 import com.Lia.assistant.forge.ForgeIntent
 import com.Lia.assistant.ui.components.NovaEmptyState
 import com.Lia.assistant.ui.components.NovaMessageBubble
-import com.Lia.assistant.ui.components.NovaTopBar
 import com.Lia.assistant.ui.components.NovaTypingDots
+import com.Lia.assistant.ui.components.SoftScreenHeader
 import com.Lia.assistant.ui.fx.LiaOrb3D
 import com.Lia.assistant.ui.theme.LocalBottomBarInset
 import com.Lia.assistant.ui.theme.LocalNovaColors
@@ -333,26 +340,76 @@ fun ChatScreen(
             .imePadding()
             .padding(bottom = bottomBarInset)
     ) {
-        NovaTopBar(
-            title = if (isWriteMode) "Write with ${appState.assistantName}" else appState.assistantName,
-            subtitle = when {
-                isTyping -> "Typing..."
-                currentMood == JoyaMood.PLAYFUL_POUT -> "${currentMood.badgeHindi} · मनाओ ना"
-                currentMood == JoyaMood.SOFT_SMILE -> "${currentMood.badgeHindi} · खुश हूँ"
-                isWriteMode -> "Notes, code, emails & shayari"
-                else -> "Here to help"
-            },
-            onBack = onBack,
-            leadingContent = {
-                LiaOrb3D(
-                    state = if (isTyping) NovaOrbState.THINKING else NovaOrbState.IDLE,
-                    size = 40.dp,
-                    amplitude = if (isTyping) 0.35f else 0.05f,
-                    style = appState.orbStyle,
-                    assistantName = appState.assistantName
+        SoftScreenHeader(
+            title = if (isWriteMode) "Write" else "Chat",
+            onBack = onBack
+        )
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = NovaSpacing.lg, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(
+                            when {
+                                isTyping -> colors.accent
+                                currentMood == JoyaMood.PLAYFUL_POUT -> colors.lotus
+                                else -> colors.success
+                            }
+                        )
+                )
+                Text(
+                    text = when {
+                        isTyping -> "${appState.assistantName} soch rahi hai..."
+                        currentMood == JoyaMood.PLAYFUL_POUT -> "${appState.assistantName} · ${currentMood.badgeHindi}"
+                        else -> "${appState.assistantName} live hai"
+                    },
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.sp
+                    ),
+                    color = colors.textPrimary
                 )
             }
-        )
+            if (messages.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable {
+                            activeReplyJob?.cancel()
+                            isTyping = false
+                            messages.clear()
+                            appState.applyDeleteConversation(conversationId)
+                        }
+                        .padding(horizontal = 8.dp, vertical = 10.dp)
+                        .testTag("chat_clear_button"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.DeleteOutline,
+                        contentDescription = "Clear chat",
+                        tint = colors.textSecondary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "Clear",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = colors.textSecondary
+                    )
+                }
+            }
+        }
 
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             if (messages.isEmpty()) {
@@ -454,18 +511,34 @@ fun ChatScreen(
             }
         }
 
-        // Floating glass input pill
+        // Frosted soft ice-blue input pill matching Screenshot 4
+        val inputShape = RoundedCornerShape(28.dp)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = NovaSpacing.lg, vertical = NovaSpacing.sm)
-                .depthSurface(RoundedCornerShape(NovaRadii.pill), elevation = 8.dp)
-                .clip(RoundedCornerShape(NovaRadii.pill))
-                .background(colors.surfaceGlass)
-                .border(BorderStroke(1.dp, colors.surfaceBorder), RoundedCornerShape(NovaRadii.pill))
-                .padding(start = NovaSpacing.lg, end = NovaSpacing.xs, top = NovaSpacing.xs, bottom = NovaSpacing.xs),
+                .padding(horizontal = NovaSpacing.md, vertical = NovaSpacing.sm)
+                .shadow(
+                    elevation = if (colors.isDark) 6.dp else 10.dp,
+                    shape = inputShape,
+                    ambientColor = colors.depthShadow,
+                    spotColor = colors.depthShadow
+                )
+                .clip(inputShape)
+                .background(
+                    if (colors.isDark) colors.surfaceGlass else Color(0xFFDCE7F7).copy(alpha = 0.88f)
+                )
+                .border(BorderStroke(1.2.dp, Color.White.copy(alpha = if (colors.isDark) 0.16f else 0.9f)), inputShape)
+                .padding(start = 10.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            Icon(
+                imageVector = Icons.Filled.AttachFile,
+                contentDescription = null,
+                tint = colors.textSecondary,
+                modifier = Modifier
+                    .padding(horizontal = 6.dp)
+                    .size(20.dp)
+            )
             BasicTextField(
                 value = inputText,
                 onValueChange = { inputText = it },
@@ -479,9 +552,9 @@ fun ChatScreen(
                     Box(modifier = Modifier.padding(vertical = NovaSpacing.sm)) {
                         if (inputText.isEmpty()) {
                             Text(
-                                text = "Message ${appState.assistantName}...",
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = colors.textTertiary
+                                text = "${appState.assistantName} se kuchh bhi poochho...",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.textSecondary.copy(alpha = 0.85f)
                             )
                         }
                         inner()
@@ -513,14 +586,24 @@ fun ChatScreen(
                         scaleY = sendScale
                     }
                     .clip(CircleShape)
-                    .background(if (sendEnabled) colors.accent else colors.surfaceRaised)
+                    .background(
+                        when {
+                            colors.isDark && sendEnabled -> colors.accent
+                            colors.isDark -> colors.surfaceRaised
+                            else -> Color.White
+                        }
+                    )
                     .testTag("chat_send_button")
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.Send,
                     contentDescription = "Send message",
-                    tint = if (sendEnabled) colors.onAccent else colors.textTertiary,
-                    modifier = Modifier.size(20.dp)
+                    tint = when {
+                        colors.isDark && sendEnabled -> colors.onAccent
+                        sendEnabled -> colors.textPrimary
+                        else -> colors.textTertiary
+                    },
+                    modifier = Modifier.size(19.dp)
                 )
             }
         }

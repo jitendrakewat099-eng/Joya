@@ -102,6 +102,7 @@ fun VoiceScreen(
     val muted by VoiceSessionManager.muted.collectAsStateWithLifecycle()
     val isReconnectingSilently by VoiceSessionManager.isReconnectingSilently.collectAsStateWithLifecycle()
     val showQuietConnectingDot by VoiceSessionManager.showQuietConnectingDot.collectAsStateWithLifecycle()
+    val lowBandwidthActive by VoiceSessionManager.lowBandwidthActive.collectAsStateWithLifecycle()
     val lastReply by VoiceSessionManager.lastAssistantTranscript.collectAsStateWithLifecycle()
     val cameraOn by LiveCameraController.isCameraOn.collectAsStateWithLifecycle()
     val userPausedCamera by LiveCameraController.userPausedCamera.collectAsStateWithLifecycle()
@@ -314,6 +315,21 @@ fun VoiceScreen(
                         textAlign = TextAlign.Center
                     )
 
+                    if (lowBandwidthActive && !isUnavailable) {
+                        Spacer(Modifier.height(NovaSpacing.xs))
+                        Text(
+                            text = "धीमा नेट मोड (1–2 टावर) • आवाज़ सुरक्षित",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.warning,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(NovaRadii.pill))
+                                .background(colors.warning.copy(alpha = 0.14f))
+                                .border(BorderStroke(1.dp, colors.warning.copy(alpha = 0.4f)), RoundedCornerShape(NovaRadii.pill))
+                                .padding(horizontal = NovaSpacing.md, vertical = 6.dp)
+                                .testTag("voice_low_bandwidth_badge")
+                        )
+                    }
+
                     if (showQuietConnectingDot && !isUnavailable) {
                         Spacer(Modifier.height(NovaSpacing.xs))
                         Box(
@@ -477,7 +493,11 @@ fun VoiceScreen(
 
                     IconButton(
                         onClick = {
-                            VoiceForegroundService.stop(context)
+                            if (appState.wakeWordEnabled) {
+                                VoiceForegroundService.returnToStandby(context)
+                            } else {
+                                VoiceForegroundService.stop(context)
+                            }
                             onClose()
                         },
                         modifier = Modifier

@@ -1,10 +1,19 @@
 package com.Lia.assistant.ui.screens.settings
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -14,13 +23,23 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Animation
+import androidx.compose.material.icons.filled.BatteryChargingFull
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.BugReport
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Language
@@ -29,11 +48,15 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.RecordVoiceOver
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.TripOrigin
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Web
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -45,29 +68,35 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.unit.dp
+import com.Lia.assistant.BuildConfig
 import com.Lia.assistant.data.ApiKeyStore
 import com.Lia.assistant.data.LanguagePreference
 import com.Lia.assistant.data.NovaAppState
-import com.Lia.assistant.data.NovaOrbState
 import com.Lia.assistant.data.ThemeMode
 import com.Lia.assistant.data.VoiceOption
-import com.Lia.assistant.ui.components.GlowingOwnerAvatar
-import com.Lia.assistant.ui.components.NovaGlassCard
 import com.Lia.assistant.ui.components.NovaPickerDialog
-import com.Lia.assistant.ui.components.NovaSectionHeader
 import com.Lia.assistant.ui.components.NovaSettingsRow
 import com.Lia.assistant.ui.components.NovaTextField
-import com.Lia.assistant.ui.components.NovaTopBar
+import com.Lia.assistant.ui.components.SoftRaisedCard
+import com.Lia.assistant.ui.components.SoftScreenHeader
 import com.Lia.assistant.ui.components.rememberAlwaysOnToggle
-import com.Lia.assistant.ui.fx.LiaOrb3D
 import com.Lia.assistant.ui.navigation.FlavorAccessibilitySettingsRows
 import com.Lia.assistant.ui.theme.LocalBottomBarInset
 import com.Lia.assistant.ui.theme.LocalNovaColors
@@ -89,13 +118,18 @@ fun SettingsScreen(
     onOpenDebug: () -> Unit,
     onOpenForge: () -> Unit,
     onOpenCommandCenter: () -> Unit,
-    onOpenAccessibilityDisclosure: () -> Unit
+    onOpenAccessibilityDisclosure: () -> Unit,
+    onBack: () -> Unit = {},
+    onOpenBackup: () -> Unit = {},
+    onOpenYaadein: () -> Unit = {},
+    onOpenHistory: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val colors = LocalNovaColors.current
     val bottomBarInset = LocalBottomBarInset.current
-
     val lifecycleOwner = LocalLifecycleOwner.current
+
+    var searchQuery by remember { mutableStateOf("") }
     var hasKey by remember { mutableStateOf(ApiKeyStore.hasKey(context)) }
     var keyRemaining by remember { mutableStateOf(ApiKeyStore.getRemainingLabel(context)) }
     var showKeyDialog by remember { mutableStateOf(false) }
@@ -103,7 +137,15 @@ fun SettingsScreen(
     var showLanguagePicker by remember { mutableStateOf(false) }
     var showThemePicker by remember { mutableStateOf(false) }
     var showVoicePicker by remember { mutableStateOf(false) }
+    var showAdvancedControls by remember { mutableStateOf(false) }
+    var showVoiceSliders by remember { mutableStateOf(false) }
     val onToggleAlwaysOn = rememberAlwaysOnToggle(appState)
+
+    val q = searchQuery.trim().lowercase(Locale.ROOT)
+    fun matches(vararg terms: String): Boolean {
+        if (q.isEmpty()) return true
+        return terms.any { it.lowercase(Locale.ROOT).contains(q) }
+    }
 
     DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
@@ -123,241 +165,372 @@ fun SettingsScreen(
             .nightSky(colors.accent)
             .windowInsetsPadding(WindowInsets.safeDrawing)
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = NovaSpacing.lg)
-            .padding(bottom = bottomBarInset + NovaSpacing.xl),
-        verticalArrangement = Arrangement.spacedBy(NovaSpacing.md)
+            .padding(bottom = bottomBarInset + 24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        NovaTopBar(title = "Settings")
+        SoftScreenHeader(
+            title = "Settings",
+            onBack = onBack,
+            onBell = onOpenCommandCenter
+        )
 
-        // Profile summary card
-        NovaGlassCard(elevation = 8.dp, onClick = onOpenProfile) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                LiaOrb3D(
-                    state = NovaOrbState.IDLE,
-                    size = 54.dp,
-                    style = appState.orbStyle,
-                    assistantName = appState.assistantName
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = NovaSpacing.md),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // Soft recessed search bar ("Settings me dhundo")
+            val searchShape = RoundedCornerShape(22.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .shadow(
+                        elevation = if (colors.isDark) 2.dp else 4.dp,
+                        shape = searchShape,
+                        ambientColor = colors.depthShadow,
+                        spotColor = colors.depthShadow
+                    )
+                    .clip(searchShape)
+                    .background(if (colors.isDark) colors.surface else Color(0xFFDCE7F6).copy(alpha = 0.85f))
+                    .border(
+                        BorderStroke(1.dp, if (colors.isDark) colors.surfaceBorder else Color.White.copy(alpha = 0.82f)),
+                        searchShape
+                    )
+                    .padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Search,
+                    contentDescription = null,
+                    tint = colors.textSecondary,
+                    modifier = Modifier.size(18.dp)
                 )
-                Spacer(Modifier.width(NovaSpacing.md))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = appState.assistantName,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = colors.textPrimary
-                    )
-                    Text(
-                        text = if (appState.userName.isNotBlank()) "Companion for ${appState.userName}"
-                        else "Tap to rename or personalize",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.textSecondary
-                    )
-                }
-                Spacer(Modifier.width(NovaSpacing.sm))
-                GlowingOwnerAvatar(
-                    size = 40.dp,
-                    ownerName = appState.userName.ifBlank { "Jitendra" },
-                    ringWidth = 2.dp
+                Spacer(Modifier.width(10.dp))
+                BasicTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    singleLine = true,
+                    cursorBrush = SolidColor(colors.accent),
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.textPrimary),
+                    decorationBox = { inner ->
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            if (searchQuery.isEmpty()) {
+                                Text(
+                                    text = "Settings me dhundo",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = colors.textSecondary.copy(alpha = 0.88f)
+                                )
+                            }
+                            inner()
+                        }
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("settings_search_input")
                 )
             }
-        }
 
-        NovaSectionHeader("Gemini Connection")
-        NovaGlassCard(elevation = 6.dp) {
-            NovaSettingsRow(
-                icon = Icons.Default.Key,
-                title = "Gemini API Key",
-                subtitle = if (hasKey) "Stored locally · auto-clears after 3 days" else "Stored locally on this device for 3 days",
-                value = if (hasKey) keyRemaining ?: "Saved" else "Required",
-                iconTint = if (hasKey) colors.success else colors.warning,
-                onClick = {
-                    keyDraft = ApiKeyStore.getKey(context)
-                    showKeyDialog = true
+            // ACCOUNT
+            if (matches("Personal", "name", "Gemini", "API", "key", "account")) {
+                SettingsGroupHeader("ACCOUNT")
+                SettingsGroupCard {
+                    if (matches("Personal", "name", "profile", "account")) {
+                        SoftSettingsRow(
+                            icon = Icons.Filled.Person,
+                            title = "Personal",
+                            subtitle = if (appState.userName.isNotBlank()) "${appState.userName} · Naam aur profile"
+                            else "Tumhara naam aur profile",
+                            onClick = onOpenProfile,
+                            testTag = "settings_personal_row"
+                        )
+                    }
+                    if (matches("Gemini", "API", "key")) {
+                        SettingsRowDivider()
+                        SoftSettingsRow(
+                            icon = Icons.Filled.Key,
+                            title = "Gemini API Key",
+                            subtitle = if (hasKey) "Saved locally · ${keyRemaining ?: "Active"}"
+                            else "Device par safely store hoti hai (3 days)",
+                            iconTint = if (hasKey) colors.success else colors.warning,
+                            onClick = {
+                                keyDraft = ApiKeyStore.getKey(context)
+                                showKeyDialog = true
+                            },
+                            testTag = "settings_api_key_row"
+                        )
+                    }
                 }
-            )
-        }
+            }
 
-        NovaSectionHeader("Assistant Brain")
-        NovaGlassCard(elevation = 5.dp) {
-            NovaSettingsRow(
-                icon = Icons.Default.Psychology,
-                title = "Personality",
-                value = appState.personality.displayName,
-                onClick = onOpenPersonality
-            )
-            NovaSettingsRow(
-                icon = Icons.Default.Language,
-                title = "Language",
-                value = appState.language.displayName,
-                onClick = { showLanguagePicker = true }
-            )
-            NovaSettingsRow(
-                icon = Icons.Default.Web,
-                title = "Website Forge",
-                subtitle = "Create & view generated 3D websites",
-                onClick = onOpenForge
-            )
-            NovaSettingsRow(
-                icon = Icons.Default.Dashboard,
-                title = "Command Center",
-                subtitle = "Telemetry HUD, Deep Research, Memory & Routines",
-                onClick = onOpenCommandCenter
-            )
-            NovaSettingsRow(
-                icon = Icons.Default.Security,
-                title = "Phone Pickup Greeting",
-                subtitle = "Say 'Ji, bataiye?' calmly on pickup (never asks 'Aap kaun?')",
-                checked = appState.phoneTouchGreeting,
-                onCheckedChange = { enabled ->
-                    appState.applyPhoneTouchGreeting(enabled)
-                    VoiceSessionManager.refreshPickupGreetingSetting(context)
+            // ASSISTANT
+            if (matches(appState.assistantName, "persona", "bhasha", "language", "voice", "engine", "skills", "forge", "command", "history")) {
+                SettingsGroupHeader("ASSISTANT")
+                SettingsGroupCard {
+                    SoftSettingsRow(
+                        icon = Icons.Filled.Headphones,
+                        title = appState.assistantName,
+                        subtitle = "${appState.personality.displayName} · ${appState.language.displayName}",
+                        onClick = onOpenPersonality,
+                        testTag = "settings_persona_row"
+                    )
+                    SettingsRowDivider()
+                    SoftSettingsRow(
+                        icon = Icons.Filled.RecordVoiceOver,
+                        title = "Voice engine",
+                        subtitle = "${appState.voiceName} · ${String.format(Locale.US, "%.1fx", appState.speechSpeed)} speed",
+                        onClick = { showVoiceSliders = !showVoiceSliders },
+                        testTag = "settings_voice_engine_row"
+                    )
+                    AnimatedVisibility(visible = showVoiceSliders) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            SoftSettingsRow(
+                                icon = Icons.Filled.Language,
+                                title = "Language",
+                                subtitle = appState.language.displayName,
+                                onClick = { showLanguagePicker = true }
+                            )
+                            SoftSettingsRow(
+                                icon = Icons.Filled.RecordVoiceOver,
+                                title = "Voice",
+                                subtitle = appState.voiceName,
+                                onClick = { showVoicePicker = true }
+                            )
+                            NovaSettingsRow(
+                                icon = Icons.Filled.Speed,
+                                title = "Speech Speed",
+                                value = String.format(Locale.US, "%.1fx", appState.speechSpeed)
+                            )
+                            Slider(
+                                value = appState.speechSpeed,
+                                onValueChange = { appState.applySpeechSpeed(it) },
+                                valueRange = 0.6f..1.6f,
+                                steps = 9,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = colors.accent,
+                                    activeTrackColor = colors.accent,
+                                    inactiveTrackColor = colors.textTertiary.copy(alpha = 0.25f)
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 6.dp)
+                                    .testTag("speech_speed_slider")
+                            )
+                            NovaSettingsRow(
+                                icon = Icons.AutoMirrored.Filled.VolumeUp,
+                                title = "Voice Volume",
+                                value = "${(appState.voiceVolume * 100f).roundToInt()}%"
+                            )
+                            Slider(
+                                value = appState.voiceVolume,
+                                onValueChange = {
+                                    appState.applyVoiceVolume(it)
+                                    VoiceSessionManager.setVolume(it)
+                                },
+                                valueRange = 0.1f..1.0f,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = colors.accent,
+                                    activeTrackColor = colors.accent,
+                                    inactiveTrackColor = colors.textTertiary.copy(alpha = 0.25f)
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 6.dp)
+                                    .testTag("voice_volume_slider")
+                            )
+                        }
+                    }
+                    SettingsRowDivider()
+                    SoftSettingsRow(
+                        icon = Icons.Filled.Bolt,
+                        title = "Skills & Command Center",
+                        subtitle = "Routines, deep research, telemetry aur tools",
+                        onClick = onOpenCommandCenter,
+                        testTag = "settings_skills_row"
+                    )
+                    SettingsRowDivider()
+                    SoftSettingsRow(
+                        icon = Icons.Filled.Web,
+                        title = "Website Forge",
+                        subtitle = "3D websites banao aur dekho",
+                        onClick = onOpenForge,
+                        testTag = "settings_forge_row"
+                    )
                 }
-            )
-            NovaSettingsRow(
-                icon = Icons.Default.Mic,
-                title = "Always-On ${appState.assistantName}",
-                subtitle = "Keep listening in background with live edge glow",
-                checked = appState.alwaysOnEnabled,
-                onCheckedChange = onToggleAlwaysOn
+            }
+
+            // KAAM AUR MESSAGES (24/7 Live, pickup, messages/calls)
+            if (matches("24/7", "always", "standby", "pickup", "slow", "network", "messages", "calls")) {
+                AlwaysOnLiveSection(appState = appState)
+            }
+
+            // PRIVACY
+            if (matches("privacy", "lock", "permissions", "accessibility", "app lock")) {
+                SettingsGroupHeader("PRIVACY")
+                SettingsGroupCard {
+                    SoftSettingsRow(
+                        icon = Icons.Filled.Lock,
+                        title = "App Lock & Privacy",
+                        subtitle = "${appState.assistantName} ko PIN aur safety settings se control karo",
+                        onClick = onOpenPrivacy,
+                        testTag = "settings_privacy_row"
+                    )
+                    SettingsRowDivider()
+                    SoftSettingsRow(
+                        icon = Icons.Filled.Security,
+                        title = "Permissions",
+                        subtitle = "Mic, contacts, calling, notifications",
+                        onClick = onOpenPermissions,
+                        testTag = "settings_permissions_row"
+                    )
+                    FlavorAccessibilitySettingsRows(onOpenDisclosure = onOpenAccessibilityDisclosure)
+                }
+            }
+
+            // YAADEIN AUR DATA
+            if (matches("backup", "restore", "yaadein", "data", "history", "export", "import")) {
+                SettingsGroupHeader("YAADEIN AUR DATA")
+                SettingsGroupCard {
+                    SoftSettingsRow(
+                        icon = Icons.Filled.CloudUpload,
+                        title = "Backup",
+                        subtitle = "Apni yaadein aur chats export aur restore karo",
+                        onClick = onOpenBackup,
+                        testTag = "settings_backup_row"
+                    )
+                    SettingsRowDivider()
+                    SoftSettingsRow(
+                        icon = Icons.Filled.Psychology,
+                        title = "Yaadein",
+                        subtitle = "Saved facts, rules aur sikhe hue tasks",
+                        onClick = onOpenYaadein,
+                        testTag = "settings_yaadein_row"
+                    )
+                    SettingsRowDivider()
+                    SoftSettingsRow(
+                        icon = Icons.Filled.History,
+                        title = "Chat History",
+                        subtitle = "${appState.conversations.size} saved conversations",
+                        onClick = onOpenHistory,
+                        testTag = "settings_history_row"
+                    )
+                }
+            }
+
+            // SYSTEM
+            if (matches("system", "advanced", "theme", "orb", "motion", "battery", "debug", "about")) {
+                SettingsGroupHeader("SYSTEM")
+                SettingsGroupCard {
+                    SoftSettingsRow(
+                        icon = Icons.Filled.DarkMode,
+                        title = "Theme",
+                        subtitle = appState.themeMode.displayName,
+                        onClick = { showThemePicker = true },
+                        testTag = "settings_theme_row"
+                    )
+                    SettingsRowDivider()
+                    SoftSettingsRow(
+                        icon = Icons.Filled.TripOrigin,
+                        title = "Orb Style",
+                        subtitle = appState.orbStyle.displayName,
+                        onClick = onOpenOrbStyle,
+                        testTag = "settings_orb_row"
+                    )
+                    SettingsRowDivider()
+                    SoftSettingsRow(
+                        icon = Icons.Filled.Tune,
+                        title = "Advanced Controls",
+                        subtitle = "Calls, WhatsApp, automation, theme studio, Life Hub",
+                        trailingIcon = if (showAdvancedControls || q.isNotEmpty()) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                        onClick = { showAdvancedControls = !showAdvancedControls },
+                        testTag = "settings_advanced_toggle"
+                    )
+                    SettingsRowDivider()
+                    SoftSettingsRow(
+                        icon = Icons.Filled.BugReport,
+                        title = "Voice Pipeline Debugger",
+                        subtitle = "Live latency, reconnect aur health logs",
+                        onClick = onOpenDebug,
+                        testTag = "settings_debug_row"
+                    )
+                    SettingsRowDivider()
+                    SoftSettingsRow(
+                        icon = Icons.Filled.BatteryChargingFull,
+                        title = "Always-On Background",
+                        subtitle = if (appState.alwaysOnEnabled) "Chalu · Live edge glow ke saath" else "Band · Battery save mode",
+                        onClick = { onToggleAlwaysOn(!appState.alwaysOnEnabled) },
+                        testTag = "settings_battery_row"
+                    )
+                    SettingsRowDivider()
+                    SoftSettingsRow(
+                        icon = Icons.Filled.Animation,
+                        title = "Reduced Motion",
+                        subtitle = if (appState.reducedMotion) "On · Animations frozen" else "Off · Smooth 3D & glow",
+                        onClick = { appState.applyReducedMotion(!appState.reducedMotion) }
+                    )
+                    SettingsRowDivider()
+                    SoftSettingsRow(
+                        icon = Icons.Filled.Info,
+                        title = "About ${appState.assistantName}",
+                        subtitle = "App info & policies",
+                        onClick = onOpenAbout,
+                        testTag = "settings_about_row"
+                    )
+                }
+            }
+
+            // All existing specialized sections stay fully functional inside Advanced Controls (or auto-shown on search)
+            AnimatedVisibility(visible = showAdvancedControls || q.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    SettingsGroupHeader("ALL CONTROLS")
+                    SoftRaisedCard {
+                        NovaSettingsRow(
+                            icon = Icons.Filled.Security,
+                            title = "Phone Pickup Greeting",
+                            subtitle = "Say 'Ji, bataiye?' calmly on pickup",
+                            checked = appState.phoneTouchGreeting,
+                            onCheckedChange = { enabled ->
+                                appState.applyPhoneTouchGreeting(enabled)
+                                VoiceSessionManager.refreshPickupGreetingSetting(context)
+                            }
+                        )
+                        NovaSettingsRow(
+                            icon = Icons.Filled.Mic,
+                            title = "Always-On ${appState.assistantName}",
+                            subtitle = "Keep listening in background with live edge glow",
+                            checked = appState.alwaysOnEnabled,
+                            onCheckedChange = onToggleAlwaysOn
+                        )
+                    }
+                    DailyAutomationSection(appState = appState)
+                    ReliabilityAndCustomSection(appState = appState)
+                    EverydayAndTrustSection(appState = appState)
+                    ConnectionAndRulesSection()
+                    MessageAssistantSection(appState = appState)
+                    OuterScreenLookSection()
+                    AppThemeStudioSection(appState = appState)
+                    AppManagerSection()
+                    CallFeaturesSection()
+                    UniversalAppControlSection()
+                    NetworkAndTouchSection()
+                    LifeHubSection()
+                }
+            }
+
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "${appState.assistantName} v${BuildConfig.VERSION_NAME}",
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                color = colors.textTertiary,
+                modifier = Modifier.padding(horizontal = 6.dp)
             )
         }
-
-        DailyAutomationSection(appState = appState)
-
-        ReliabilityAndCustomSection(appState = appState)
-
-        EverydayAndTrustSection(appState = appState)
-
-        ConnectionAndRulesSection()
-
-        MessageAssistantSection(appState = appState)
-
-        OuterScreenLookSection()
-
-        AppThemeStudioSection(appState = appState)
-
-        AppManagerSection()
-
-        CallFeaturesSection()
-
-        UniversalAppControlSection()
-
-        NetworkAndTouchSection()
-
-        LifeHubSection()
-
-        NovaSectionHeader("Voice & Speed")
-        NovaGlassCard(elevation = 5.dp) {
-            NovaSettingsRow(
-                icon = Icons.Default.RecordVoiceOver,
-                title = "Voice",
-                subtitle = VoiceOption.ALL.firstOrNull {
-                    it.geminiVoiceName.equals(appState.voiceName, ignoreCase = true)
-                }?.description,
-                value = appState.voiceName,
-                onClick = { showVoicePicker = true }
-            )
-            Spacer(Modifier.height(NovaSpacing.xs))
-            NovaSettingsRow(
-                icon = Icons.Default.Speed,
-                title = "Speech Speed",
-                subtitle = "Slightly faster keeps replies lively and clear",
-                value = String.format(Locale.US, "%.1fx", appState.speechSpeed)
-            )
-            Slider(
-                value = appState.speechSpeed,
-                onValueChange = { appState.applySpeechSpeed(it) },
-                valueRange = 0.6f..1.6f,
-                steps = 9,
-                colors = SliderDefaults.colors(
-                    thumbColor = colors.accent,
-                    activeTrackColor = colors.accent,
-                    inactiveTrackColor = colors.surfaceBorder
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = NovaSpacing.sm)
-                    .testTag("speech_speed_slider")
-            )
-            Spacer(Modifier.height(NovaSpacing.xs))
-            NovaSettingsRow(
-                icon = Icons.AutoMirrored.Filled.VolumeUp,
-                title = "Voice Volume",
-                value = "${(appState.voiceVolume * 100f).roundToInt()}%"
-            )
-            Slider(
-                value = appState.voiceVolume,
-                onValueChange = {
-                    appState.applyVoiceVolume(it)
-                    VoiceSessionManager.setVolume(it)
-                },
-                valueRange = 0.1f..1.0f,
-                colors = SliderDefaults.colors(
-                    thumbColor = colors.accent,
-                    activeTrackColor = colors.accent,
-                    inactiveTrackColor = colors.surfaceBorder
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = NovaSpacing.sm)
-                    .testTag("voice_volume_slider")
-            )
-        }
-
-        NovaSectionHeader("Appearance & Motion")
-        NovaGlassCard(elevation = 4.dp) {
-            NovaSettingsRow(
-                icon = Icons.Default.TripOrigin,
-                title = "Orb Style",
-                value = appState.orbStyle.displayName,
-                onClick = onOpenOrbStyle
-            )
-            NovaSettingsRow(
-                icon = Icons.Default.DarkMode,
-                title = "Theme",
-                value = appState.themeMode.displayName,
-                onClick = { showThemePicker = true }
-            )
-            NovaSettingsRow(
-                icon = Icons.Default.Animation,
-                title = "Reduced Motion",
-                subtitle = "Freeze orb shaders and parallax",
-                checked = appState.reducedMotion,
-                onCheckedChange = { appState.applyReducedMotion(it) }
-            )
-        }
-
-        NovaSectionHeader("Privacy, Access & Info")
-        NovaGlassCard(elevation = 3.dp) {
-            NovaSettingsRow(
-                icon = Icons.Default.Security,
-                title = "Permissions",
-                subtitle = "Mic, contacts, calling, notifications",
-                onClick = onOpenPermissions
-            )
-            // Direct flavor adds Accessibility disclosure row; Play flavor is empty no-op
-            FlavorAccessibilitySettingsRows(onOpenDisclosure = onOpenAccessibilityDisclosure)
-            NovaSettingsRow(
-                icon = Icons.Default.Lock,
-                title = "Privacy",
-                onClick = onOpenPrivacy
-            )
-            NovaSettingsRow(
-                icon = Icons.Default.Person,
-                title = "Profile",
-                onClick = onOpenProfile
-            )
-            NovaSettingsRow(
-                icon = Icons.Default.BugReport,
-                title = "Voice Pipeline Debugger",
-                onClick = onOpenDebug
-            )
-            NovaSettingsRow(
-                icon = Icons.Default.Info,
-                title = "About ${appState.assistantName}",
-                onClick = onOpenAbout
-            )
-        }
-        Spacer(Modifier.height(NovaSpacing.md))
     }
 
     if (showKeyDialog) {
@@ -368,7 +541,7 @@ fun SettingsScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(NovaSpacing.sm)) {
                     Text(
-                        text = "Paste your personal Gemini API key. It stays in private device storage for 3 days (72 hours) and then clears automatically. Google controls your actual API quota and billing.",
+                        text = "Paste your personal Gemini API key. It stays in private device storage for 3 days (72 hours) and then clears automatically.",
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.textSecondary
                     )
@@ -397,9 +570,7 @@ fun SettingsScreen(
                             keyRemaining = null
                             keyDraft = ""
                             showKeyDialog = false
-                        }) {
-                            Text("Clear", color = colors.error)
-                        }
+                        }) { Text("Clear", color = colors.error) }
                     }
                     TextButton(onClick = { showKeyDialog = false }) {
                         Text("Cancel", color = colors.textSecondary)
@@ -443,6 +614,113 @@ fun SettingsScreen(
             descriptionOf = { it.description },
             onSelect = { appState.applyVoiceName(it.geminiVoiceName) },
             onDismiss = { showVoicePicker = false }
+        )
+    }
+}
+
+@Composable
+private fun SettingsGroupHeader(title: String) {
+    val colors = LocalNovaColors.current
+    Text(
+        text = title,
+        style = MaterialTheme.typography.labelSmall.copy(
+            fontWeight = FontWeight.ExtraBold,
+            fontSize = 11.sp,
+            letterSpacing = 1.1.sp
+        ),
+        color = colors.textSecondary,
+        modifier = Modifier.padding(start = 6.dp, top = 4.dp)
+    )
+}
+
+@Composable
+private fun SettingsGroupCard(content: @Composable ColumnScope.() -> Unit) {
+    SoftRaisedCard(
+        shape = RoundedCornerShape(24.dp),
+        elevation = 8.dp,
+        padding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+        content = content
+    )
+}
+
+@Composable
+private fun SettingsRowDivider() {
+    val colors = LocalNovaColors.current
+    HorizontalDivider(
+        modifier = Modifier.padding(horizontal = 14.dp),
+        thickness = 0.8.dp,
+        color = if (colors.isDark) colors.surfaceBorder else Color(0xFFE1EBF7)
+    )
+}
+
+@Composable
+private fun SoftSettingsRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String? = null,
+    iconTint: Color? = null,
+    trailingIcon: ImageVector = Icons.Filled.ChevronRight,
+    testTag: String? = null,
+    onClick: () -> Unit
+) {
+    val colors = LocalNovaColors.current
+    val resolvedTint = iconTint ?: colors.accent
+    Row(
+        modifier = Modifier
+            .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 60.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .shadow(
+                    elevation = if (colors.isDark) 0.dp else 4.dp,
+                    shape = RoundedCornerShape(13.dp),
+                    ambientColor = colors.depthShadow
+                )
+                .clip(RoundedCornerShape(13.dp))
+                .background(if (colors.isDark) colors.surfaceRaised else Color.White),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = resolvedTint,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp
+                ),
+                color = colors.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                    color = colors.textSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        Icon(
+            imageVector = trailingIcon,
+            contentDescription = null,
+            tint = colors.textTertiary,
+            modifier = Modifier.size(18.dp)
         )
     }
 }

@@ -123,19 +123,52 @@ fun Modifier.nightSky(
                 radius = size.width * 0.72f,
                 center = pinkCenter
             )
-        }
-        // Sparse star field with subtle tilt parallax
-        val starColor = if (colors.isDark) colors.textPrimary else colors.accent
-        NightStars.forEachIndexed { idx, star ->
-            val depth = 0.35f + (idx % 3) * 0.3f
-            val sx = ((star.xFrac * size.width) + tiltX * 10.dp.toPx() * depth)
-                .mod(size.width)
-            val sy = ((star.yFrac * size.height) + tiltY * 8.dp.toPx() * depth)
-                .mod(size.height)
+            // Sparse star field with subtle tilt parallax (dark mode only)
+            NightStars.forEachIndexed { idx, star ->
+                val depth = 0.35f + (idx % 3) * 0.3f
+                val sx = ((star.xFrac * size.width) + tiltX * 10.dp.toPx() * depth)
+                    .mod(size.width)
+                val sy = ((star.yFrac * size.height) + tiltY * 8.dp.toPx() * depth)
+                    .mod(size.height)
+                drawCircle(
+                    color = colors.textPrimary.copy(alpha = star.alpha),
+                    radius = star.radius.dp.toPx(),
+                    center = Offset(sx, sy)
+                )
+            }
+        } else {
+            // Subtle crisp light-blue atmospheric highlight for soft neumorphic mode
+            val topHighlight = Offset(
+                x = size.width * 0.85f + tiltX * 8.dp.toPx(),
+                y = size.height * 0.14f + tiltY * 6.dp.toPx()
+            )
             drawCircle(
-                color = starColor.copy(alpha = if (colors.isDark) star.alpha else star.alpha * 0.35f),
-                radius = star.radius.dp.toPx(),
-                center = Offset(sx, sy)
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.52f),
+                        Color.Transparent
+                    ),
+                    center = topHighlight,
+                    radius = size.width * 0.72f
+                ),
+                radius = size.width * 0.72f,
+                center = topHighlight
+            )
+            val bottomGlow = Offset(
+                x = size.width * 0.16f,
+                y = size.height * 0.84f
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        colors.accentSecondary.copy(alpha = 0.11f),
+                        Color.Transparent
+                    ),
+                    center = bottomGlow,
+                    radius = size.width * 0.75f
+                ),
+                radius = size.width * 0.75f,
+                center = bottomGlow
             )
         }
     }
@@ -147,21 +180,21 @@ fun Modifier.depthSurface(
 ): Modifier = composed {
     val colors = LocalNovaColors.current
     shadow(
-        elevation = elevation,
+        elevation = if (colors.isDark) elevation else elevation * 0.9f,
         shape = shape,
         ambientColor = colors.depthShadow,
         spotColor = colors.depthShadow
     ).drawWithContent {
         drawContent()
-        // Subtle top rim highlight line
+        // Subtle top rim highlight line for raised neumorphic feel
         drawRoundRect(
             brush = Brush.verticalGradient(
                 colors = listOf(colors.rimLight, Color.Transparent),
                 startY = 0f,
-                endY = 18.dp.toPx()
+                endY = 20.dp.toPx()
             ),
-            cornerRadius = CornerRadius(20.dp.toPx(), 20.dp.toPx()),
-            alpha = 0.45f
+            cornerRadius = CornerRadius(24.dp.toPx(), 24.dp.toPx()),
+            alpha = if (colors.isDark) 0.45f else 0.72f
         )
     }
 }

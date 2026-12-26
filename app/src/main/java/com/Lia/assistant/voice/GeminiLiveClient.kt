@@ -21,10 +21,19 @@ class GeminiLiveClient(
             "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
         const val AUDIO_MIME_TYPE = "audio/pcm;rate=16000"
 
-        private val sharedClient: OkHttpClient = OkHttpClient.Builder()
+        private val fastClient: OkHttpClient = OkHttpClient.Builder()
             .readTimeout(0, TimeUnit.MILLISECONDS)
+            .writeTimeout(5, TimeUnit.SECONDS)
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .pingInterval(6, TimeUnit.SECONDS)
+            .build()
+
+        // More patient profile for 1-2 bar slow mobile networks so handshakes & replies aren't dropped prematurely.
+        private val slowClient: OkHttpClient = OkHttpClient.Builder()
+            .readTimeout(0, TimeUnit.MILLISECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
             .connectTimeout(20, TimeUnit.SECONDS)
-            .pingInterval(20, TimeUnit.SECONDS)
+            .pingInterval(15, TimeUnit.SECONDS)
             .build()
     }
 
@@ -38,9 +47,8 @@ class GeminiLiveClient(
         fun onInterrupted()
         fun onError(message: String)
         fun onClosed()
+        fun onGoAway() {}
     }
-
-    private val client: OkHttpClient = sharedClient
 
     private val deduplicator = ToolCallDeduplicator()
 
@@ -54,7 +62,11 @@ class GeminiLiveClient(
     var isConnected: Boolean = false
         private set
 
-    fun connect(systemInstruction: String, voiceName: String = "Leda") {
+    @Volatile
+    var lastInboundMs: Long = 0L
+        private set
+
+    fun connect(systemInstruction: String, voiceName: String = "Leda", lowBandwidth: Boolean = false) {
         val cleanKey = apiKey.trim()
         if (cleanKey.isEmpty()) {
             listener.onError("Gemini API key is missing. Add it in Settings.")
@@ -67,8 +79,10 @@ class GeminiLiveClient(
             .url("$WS_BASE?key=$cleanKey")
             .build()
 
-        webSocket = client.newWebSocket(request, object : WebSocketListener() {
+        val chosenClient = if (lowBandwidth) slowClient else fastClient
+        webSocket = chosenClient.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
+                lastInboundMs = System.currentTimeMillis()
                 val setupPayload = buildSetupPayload(systemInstruction, voiceName)
                 webSocket.send(setupPayload.toString())
             }
@@ -173,6 +187,15 @@ class GeminiLiveClient(
         ws?.close(1000, "Session ended")
     }
 
+    /** Immediately aborts a half-open or stalled WebSocket without waiting for close handshake. */
+    fun forceClose() {
+        closedByClient = true
+        isConnected = false
+        val ws = webSocket
+        webSocket = null
+        runCatching { ws?.cancel() }
+    }
+
     private fun buildSetupPayload(systemInstruction: String, voiceName: String): JSONObject {
         val declarations = LiaToolCatalog.declarations()
         val setup = JSONObject()
@@ -212,10 +235,14 @@ class GeminiLiveClient(
     }
 
     private fun handleIncomingJson(raw: String) {
+        lastInboundMs = System.currentTimeMillis()
         val root = runCatching { JSONObject(raw) }.getOrNull() ?: return
 
-        // Silently ignore sessionResumptionUpdate and goAway frames
-        if (root.has("sessionResumptionUpdate") || root.has("goAway")) return
+        if (root.has("sessionResumptionUpdate")) return
+        if (root.has("goAway")) {
+            listener.onGoAway()
+            return
+        }
 
         if (root.has("setupComplete")) {
             isConnected = true

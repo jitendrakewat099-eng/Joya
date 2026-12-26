@@ -61,6 +61,8 @@ object LiaRoutes {
     const val FORGE = "forge"
     const val SKETCH = "sketch"
     const val COMMAND_CENTER = "command_center"
+    const val YAADEIN = "yaadein"
+    const val BACKUP = "backup"
 }
 
 @Composable
@@ -78,6 +80,7 @@ fun NovaApp(appState: NovaAppState) {
     val showBottomBar = currentRoute in setOf(
         LiaRoutes.HOME,
         LiaRoutes.CHAT,
+        LiaRoutes.YAADEIN,
         LiaRoutes.HISTORY,
         LiaRoutes.SETTINGS
     )
@@ -161,7 +164,8 @@ fun NovaApp(appState: NovaAppState) {
                         },
                         onOpenSketch = { navController.navigate(LiaRoutes.SKETCH) { launchSingleTop = true } },
                         onOpenProfile = { navController.navigate(LiaRoutes.PROFILE) },
-                        onOpenQuickActions = { navController.navigate(LiaRoutes.QUICK_ACTIONS) }
+                        onOpenQuickActions = { navController.navigate(LiaRoutes.QUICK_ACTIONS) },
+                        onOpenSettings = { navController.navigate(LiaRoutes.SETTINGS) { launchSingleTop = true } }
                     )
                 }
 
@@ -242,7 +246,33 @@ fun NovaApp(appState: NovaAppState) {
                         onOpenCommandCenter = { navController.navigate(LiaRoutes.COMMAND_CENTER) },
                         onOpenAccessibilityDisclosure = {
                             navController.navigate(FlavorRoutes.ACCESSIBILITY_DISCLOSURE)
+                        },
+                        onBack = { navController.popBackStack() },
+                        onOpenBackup = { navController.navigate(LiaRoutes.BACKUP) { launchSingleTop = true } },
+                        onOpenYaadein = { navController.navigate(LiaRoutes.YAADEIN) { launchSingleTop = true } },
+                        onOpenHistory = { navController.navigate(LiaRoutes.HISTORY) { launchSingleTop = true } }
+                    )
+                }
+
+                composable(LiaRoutes.YAADEIN) {
+                    com.Lia.assistant.ui.screens.yaadein.YaadeinScreen(
+                        appState = appState,
+                        onOpenMenu = { navController.navigate(LiaRoutes.SETTINGS) { launchSingleTop = true } },
+                        onOpenBell = { navController.navigate(LiaRoutes.QUICK_ACTIONS) { launchSingleTop = true } },
+                        onOpenBackup = { navController.navigate(LiaRoutes.BACKUP) { launchSingleTop = true } },
+                        onOpenHistory = { navController.navigate(LiaRoutes.HISTORY) { launchSingleTop = true } },
+                        onRunPromptInChat = { prompt ->
+                            val encoded = Uri.encode(prompt)
+                            navController.navigate("chat?prompt=$encoded")
                         }
+                    )
+                }
+
+                composable(LiaRoutes.BACKUP) {
+                    com.Lia.assistant.ui.screens.yaadein.BackupRestoreScreen(
+                        appState = appState,
+                        onBack = { navController.popBackStack() },
+                        onOpenBell = { navController.navigate(LiaRoutes.QUICK_ACTIONS) { launchSingleTop = true } }
                     )
                 }
 

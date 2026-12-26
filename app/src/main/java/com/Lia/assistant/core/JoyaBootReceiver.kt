@@ -47,7 +47,8 @@ class JoyaBootReceiver : BroadcastReceiver() {
         }
 
         val alwaysOn = NovaPreferences.getBoolean(context, NovaPreferences.Keys.ALWAYS_ON_ENABLED, false)
-        if (alwaysOn) {
+        val wakeStandby = NovaPreferences.getBoolean(context, NovaPreferences.Keys.WAKE_WORD_ENABLED, false)
+        if (alwaysOn || wakeStandby) {
             postResumeNotification(context)
         }
     }

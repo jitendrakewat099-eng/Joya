@@ -22,13 +22,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChatBubble
-import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
-import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.CenterFocusStrong
 import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -36,17 +37,20 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.Lia.assistant.data.NovaOrbState
 import com.Lia.assistant.data.NovaOrbStyle
-import com.Lia.assistant.ui.fx.LiaOrb3D
 import com.Lia.assistant.ui.theme.LocalNovaColors
-import com.Lia.assistant.ui.theme.NovaRadii
-import com.Lia.assistant.ui.theme.NovaSpacing
-import com.Lia.assistant.ui.theme.depthSurface
 
 @Composable
 fun LiaBottomNavigation(
@@ -60,37 +64,52 @@ fun LiaBottomNavigation(
     modifier: Modifier = Modifier
 ) {
     val colors = LocalNovaColors.current
-    val pillShape = RoundedCornerShape(NovaRadii.pill)
+    val pillShape = RoundedCornerShape(34.dp)
+    val barBg = if (colors.isDark) {
+        Brush.verticalGradient(listOf(colors.surfaceRaised, colors.surface))
+    } else {
+        Brush.verticalGradient(listOf(Color(0xFFFFFFFF), Color(0xFFEEF5FD)))
+    }
+    val micOuterGradient = Brush.radialGradient(
+        colors = when (orbState) {
+            NovaOrbState.LISTENING, NovaOrbState.SPEAKING -> listOf(
+                Color(0xFF9AD4FF),
+                colors.accent,
+                colors.accent.copy(alpha = 0.85f)
+            )
+            NovaOrbState.ERROR -> listOf(colors.error.copy(alpha = 0.8f), colors.error)
+            else -> listOf(Color(0xFFA7D4FF), Color(0xFF5FA8FF), Color(0xFF3E8FF8))
+        }
+    )
 
     Box(
         modifier = modifier
             .fillMaxWidth()
             .windowInsetsPadding(WindowInsets.navigationBars)
-            .padding(horizontal = NovaSpacing.lg, vertical = NovaSpacing.sm),
+            .padding(horizontal = 14.dp, vertical = 10.dp),
         contentAlignment = Alignment.BottomCenter
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(66.dp)
-                .depthSurface(pillShape, elevation = 14.dp)
+                .height(68.dp)
+                .shadow(
+                    elevation = if (colors.isDark) 12.dp else 16.dp,
+                    shape = pillShape,
+                    ambientColor = colors.depthShadow,
+                    spotColor = colors.depthShadow
+                )
                 .clip(pillShape)
-                .background(colors.surface.copy(alpha = 0.94f))
+                .background(barBg)
                 .border(
                     BorderStroke(
-                        1.dp,
-                        androidx.compose.ui.graphics.Brush.horizontalGradient(
-                            listOf(
-                                colors.accent.copy(alpha = 0.45f),
-                                colors.surfaceBorder,
-                                colors.accentSecondary.copy(alpha = 0.40f)
-                            )
-                        )
+                        1.2.dp,
+                        if (colors.isDark) colors.surfaceBorder else Color.White.copy(alpha = 0.95f)
                     ),
                     pillShape
                 )
-                .padding(horizontal = NovaSpacing.sm),
-            horizontalArrangement = Arrangement.SpaceAround,
+                .padding(horizontal = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             NavTabItem(
@@ -102,6 +121,23 @@ fun LiaBottomNavigation(
                 onClick = { onNavigate(LiaRoutes.HOME) }
             )
             NavTabItem(
+                label = "Scan",
+                selected = currentRoute == LiaRoutes.SKETCH,
+                selectedIcon = Icons.Filled.CenterFocusStrong,
+                unselectedIcon = Icons.Outlined.CenterFocusStrong,
+                testTag = "nav_scan",
+                onClick = { onNavigate(LiaRoutes.SKETCH) }
+            )
+            Spacer(Modifier.size(64.dp))
+            NavTabItem(
+                label = "Yaadein",
+                selected = currentRoute == LiaRoutes.YAADEIN,
+                selectedIcon = Icons.Filled.Psychology,
+                unselectedIcon = Icons.Outlined.Psychology,
+                testTag = "nav_yaadein",
+                onClick = { onNavigate(LiaRoutes.YAADEIN) }
+            )
+            NavTabItem(
                 label = "Chat",
                 selected = currentRoute == LiaRoutes.CHAT,
                 selectedIcon = Icons.Filled.ChatBubble,
@@ -109,53 +145,41 @@ fun LiaBottomNavigation(
                 testTag = "nav_chat",
                 onClick = { onNavigate(LiaRoutes.CHAT) }
             )
-            Spacer(Modifier.size(64.dp))
-            NavTabItem(
-                label = "History",
-                selected = currentRoute == LiaRoutes.HISTORY,
-                selectedIcon = Icons.Filled.History,
-                unselectedIcon = Icons.Outlined.History,
-                testTag = "nav_history",
-                onClick = { onNavigate(LiaRoutes.HISTORY) }
-            )
-            NavTabItem(
-                label = "Settings",
-                selected = currentRoute == LiaRoutes.SETTINGS,
-                selectedIcon = Icons.Filled.Settings,
-                unselectedIcon = Icons.Outlined.Settings,
-                testTag = "nav_settings",
-                onClick = { onNavigate(LiaRoutes.SETTINGS) }
-            )
         }
 
-        // Raised center glowing orb docked into the floating bar
+        // Raised center glowing blue Mic button
         Box(
             modifier = Modifier
-                .offset(y = (-14).dp)
-                .size(68.dp)
-                .depthSurface(CircleShape, elevation = 16.dp)
-                .clip(CircleShape)
-                .background(colors.background)
-                .border(
-                    BorderStroke(
-                        2.dp,
-                        androidx.compose.ui.graphics.Brush.linearGradient(
-                            listOf(colors.accentSecondary, colors.accent)
-                        )
-                    ),
-                    CircleShape
+                .offset(y = (-12).dp)
+                .size(66.dp)
+                .shadow(
+                    elevation = 16.dp,
+                    shape = CircleShape,
+                    ambientColor = colors.accent.copy(alpha = 0.55f),
+                    spotColor = colors.accent.copy(alpha = 0.55f)
                 )
+                .clip(CircleShape)
+                .background(micOuterGradient)
+                .border(BorderStroke(2.dp, Color.White.copy(alpha = 0.72f)), CircleShape)
+                .semantics { contentDescription = "Talk live with $assistantName" }
                 .clickable(role = Role.Button, onClick = onOpenVoice)
                 .testTag("nav_talk_orb"),
             contentAlignment = Alignment.Center
         ) {
-            LiaOrb3D(
-                state = orbState,
-                size = 62.dp,
-                amplitude = amplitude,
-                style = orbStyle,
-                assistantName = assistantName
-            )
+            Box(
+                modifier = Modifier
+                    .size(46.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.92f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Mic,
+                    contentDescription = null,
+                    tint = colors.accent,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
         }
     }
 }
@@ -170,14 +194,32 @@ private fun NavTabItem(
     onClick: () -> Unit
 ) {
     val colors = LocalNovaColors.current
-    val tint = if (selected) colors.accentSecondary else colors.textTertiary
+    val pillShape = RoundedCornerShape(18.dp)
+    val bgModifier = if (selected) {
+        Modifier
+            .background(
+                Brush.verticalGradient(
+                    if (colors.isDark) listOf(colors.accent.copy(alpha = 0.35f), colors.accent.copy(alpha = 0.2f))
+                    else listOf(Color(0xFF91CAFF), Color(0xFF4CA0FF))
+                ),
+                pillShape
+            )
+    } else {
+        Modifier
+    }
+    val tint = when {
+        selected && colors.isDark -> colors.accent
+        selected -> Color(0xFF0E2547)
+        else -> colors.textPrimary.copy(alpha = 0.76f)
+    }
     Column(
         modifier = Modifier
-            .defaultMinSize(minWidth = 52.dp, minHeight = 48.dp)
-            .clip(RoundedCornerShape(NovaRadii.md))
+            .defaultMinSize(minWidth = 58.dp, minHeight = 50.dp)
+            .clip(pillShape)
+            .then(bgModifier)
             .clickable(role = Role.Tab, onClick = onClick)
             .testTag(testTag)
-            .padding(horizontal = 6.dp, vertical = 4.dp),
+            .padding(horizontal = 8.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
@@ -185,21 +227,17 @@ private fun NavTabItem(
             imageVector = if (selected) selectedIcon else unselectedIcon,
             contentDescription = label,
             tint = tint,
-            modifier = Modifier.size(22.dp)
+            modifier = Modifier.size(21.dp)
         )
+        Spacer(Modifier.height(1.dp))
         Text(
             text = label,
-            style = MaterialTheme.typography.bodySmall,
-            color = tint
-        )
-        Spacer(Modifier.height(2.dp))
-        Box(
-            modifier = Modifier
-                .size(width = 16.dp, height = 2.5.dp)
-                .clip(RoundedCornerShape(2.dp))
-                .background(
-                    if (selected) colors.accentSecondary else androidx.compose.ui.graphics.Color.Transparent
-                )
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = 11.sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold
+            ),
+            color = tint,
+            maxLines = 1
         )
     }
 }

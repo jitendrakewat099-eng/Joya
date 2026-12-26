@@ -17,17 +17,58 @@ import com.Lia.assistant.R
 import com.Lia.assistant.data.AssistantBrand
 import com.Lia.assistant.data.NovaPreferences
 import com.Lia.assistant.ui.fx.OverlayEdgeGlowController
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+
+enum class VoiceServiceMode {
+    STOPPED,
+    STANDBY,
+    LIVE
+}
 
 class VoiceForegroundService : Service() {
     companion object {
         const val ACTION_START = "com.Lia.assistant.action.VOICE_START"
+        const val ACTION_START_STANDBY = "com.Lia.assistant.action.VOICE_START_STANDBY"
+        const val ACTION_RETURN_TO_STANDBY = "com.Lia.assistant.action.VOICE_RETURN_TO_STANDBY"
         const val ACTION_STOP = "com.Lia.assistant.action.VOICE_STOP"
+        const val EXTRA_WAKE_COMMAND = "extra_wake_command"
+        const val EXTRA_FROM_WAKE_WORD = "extra_from_wake_word"
+
         private const val CHANNEL_ID = "lia_voice_session"
         private const val NOTIFICATION_ID = 4101
+        private const val WAKE_LOCK_LEASE_MS = 25L * 60_000L
+        private const val WAKE_LOCK_RENEW_MS = 20L * 60_000L
 
-        fun start(context: Context) {
+        private val _mode = MutableStateFlow(VoiceServiceMode.STOPPED)
+        val mode: StateFlow<VoiceServiceMode> = _mode.asStateFlow()
+
+        fun start(context: Context, fromWakeWord: Boolean = false, wakeCommand: String = "") {
             val intent = Intent(context, VoiceForegroundService::class.java).apply {
                 action = ACTION_START
+                putExtra(EXTRA_FROM_WAKE_WORD, fromWakeWord)
+                if (wakeCommand.isNotBlank()) putExtra(EXTRA_WAKE_COMMAND, wakeCommand)
+            }
+            context.startForegroundService(intent)
+        }
+
+        fun startStandby(context: Context) {
+            val intent = Intent(context, VoiceForegroundService::class.java).apply {
+                action = ACTION_START_STANDBY
+            }
+            context.startForegroundService(intent)
+        }
+
+        fun returnToStandby(context: Context) {
+            val intent = Intent(context, VoiceForegroundService::class.java).apply {
+                action = ACTION_RETURN_TO_STANDBY
             }
             context.startForegroundService(intent)
         }
@@ -40,54 +81,118 @@ class VoiceForegroundService : Service() {
         }
     }
 
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var wakeLock: PowerManager.WakeLock? = null
+    private var wakeLockRenewJob: Job? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
-            VoiceSessionManager.stop()
-            OverlayEdgeGlowController.hide()
-            releaseWakeLock()
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
+        val action = intent?.action ?: ACTION_START
+        if (action == ACTION_STOP) {
+            stopAllAndFinish()
             return START_NOT_STICKY
         }
 
         val name = NovaPreferences.getString(this, NovaPreferences.Keys.ASSISTANT_NAME, AssistantBrand.NAME)
             .ifBlank { AssistantBrand.NAME }
+        val wakePhrase = NovaPreferences.getString(
+            this,
+            NovaPreferences.Keys.WAKE_PHRASE,
+            WakeWordMatcher.DEFAULT_WAKE_PHRASE
+        ).ifBlank { WakeWordMatcher.DEFAULT_WAKE_PHRASE }
+
         ensureNotificationChannel(name)
-        val notification = buildNotification(name)
+
+        when (action) {
+            ACTION_START_STANDBY, ACTION_RETURN_TO_STANDBY -> {
+                val notification = buildStandbyNotification(name, wakePhrase)
+                promoteForeground(notification, includeCamera = false)
+                startWakeLockRenewLoop()
+                VoiceSessionManager.stop()
+                OverlayEdgeGlowController.hide()
+                _mode.value = VoiceServiceMode.STANDBY
+                WakeWordStandbyManager.start(applicationContext) { trailingCommand ->
+                    // Mic is already released by WakeWordStandbyManager before invoking this callback.
+                    start(applicationContext, fromWakeWord = true, wakeCommand = trailingCommand)
+                }
+                return START_STICKY
+            }
+            else -> {
+                val notification = buildLiveNotification(name)
+                promoteForeground(notification, includeCamera = true)
+                startWakeLockRenewLoop()
+                WakeWordStandbyManager.markLiveActive()
+                val fromWake = intent?.getBooleanExtra(EXTRA_FROM_WAKE_WORD, false) == true
+                val wakeCmd = intent?.getStringExtra(EXTRA_WAKE_COMMAND).orEmpty()
+                if (fromWake) {
+                    VoiceSessionManager.queueWakeTrigger(wakeCmd)
+                }
+                _mode.value = VoiceServiceMode.LIVE
+                VoiceSessionManager.start(applicationContext)
+                OverlayEdgeGlowController.show(applicationContext)
+                return START_STICKY
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        wakeLockRenewJob?.cancel()
+        wakeLockRenewJob = null
+        WakeWordStandbyManager.stop()
+        releaseWakeLock()
+        OverlayEdgeGlowController.hide()
+        _mode.value = VoiceServiceMode.STOPPED
+        super.onDestroy()
+    }
+
+    private fun stopAllAndFinish() {
+        wakeLockRenewJob?.cancel()
+        wakeLockRenewJob = null
+        WakeWordStandbyManager.stop()
+        VoiceSessionManager.stop()
+        OverlayEdgeGlowController.hide()
+        releaseWakeLock()
+        _mode.value = VoiceServiceMode.STOPPED
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    private fun promoteForeground(notification: Notification, includeCamera: Boolean) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             var serviceType = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-            if (LiveCameraController.hasPermission(this)) {
+            if (includeCamera && LiveCameraController.hasPermission(this)) {
                 serviceType = serviceType or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
             }
             startForeground(NOTIFICATION_ID, notification, serviceType)
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
-
-        acquireWakeLockIfLowBatteryOk()
-        VoiceSessionManager.start(applicationContext)
-        OverlayEdgeGlowController.show(applicationContext)
-        return START_STICKY
     }
 
-    override fun onDestroy() {
-        releaseWakeLock()
-        OverlayEdgeGlowController.hide()
-        super.onDestroy()
+    private fun startWakeLockRenewLoop() {
+        acquireWakeLockLease()
+        if (wakeLockRenewJob?.isActive == true) return
+        wakeLockRenewJob = serviceScope.launch {
+            while (true) {
+                delay(WAKE_LOCK_RENEW_MS)
+                acquireWakeLockLease()
+            }
+        }
     }
 
-    private fun acquireWakeLockIfLowBatteryOk() {
+    private fun acquireWakeLockLease() {
         runCatching {
             val pm = getSystemService(PowerManager::class.java) ?: return
-            if (wakeLock?.isHeld == true) return
+            val existing = wakeLock
+            if (existing != null) {
+                if (existing.isHeld) existing.release()
+                existing.acquire(WAKE_LOCK_LEASE_MS)
+                return
+            }
             wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Joya:AlwaysOnMic").apply {
                 setReferenceCounted(false)
-                // Bounded 30-min lease prevents permanent runaway battery drain
-                acquire(30L * 60_000L)
+                acquire(WAKE_LOCK_LEASE_MS)
             }
         }
     }
@@ -112,31 +217,64 @@ class VoiceForegroundService : Service() {
         manager.createNotificationChannel(channel)
     }
 
-    private fun buildNotification(assistantName: String): Notification {
-        val openIntent = PendingIntent.getActivity(
-            this,
-            0,
-            Intent(this, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+    private fun openAppPendingIntent(): PendingIntent = PendingIntent.getActivity(
+        this,
+        0,
+        Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        },
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
 
-        val stopIntent = PendingIntent.getService(
-            this,
-            1,
-            Intent(this, VoiceForegroundService::class.java).apply { action = ACTION_STOP },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+    private fun stopPendingIntent(): PendingIntent = PendingIntent.getService(
+        this,
+        1,
+        Intent(this, VoiceForegroundService::class.java).apply { action = ACTION_STOP },
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
 
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+    private fun talkNowPendingIntent(): PendingIntent = PendingIntent.getService(
+        this,
+        2,
+        Intent(this, VoiceForegroundService::class.java).apply {
+            action = ACTION_START
+            putExtra(EXTRA_FROM_WAKE_WORD, true)
+        },
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
+
+    private fun buildStandbyNotification(assistantName: String, wakePhrase: String): Notification =
+        NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("$assistantName is listening")
-            .setContentText("Tap to return to voice mode")
+            .setContentTitle("$assistantName 24/7 तैयार है")
+            .setContentText("\"$wakePhrase\" बोलिए — मैं तुरंत सुन लूँगी")
             .setOngoing(true)
-            .setContentIntent(openIntent)
-            .addAction(0, getString(R.string.action_stop), stopIntent)
-            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setContentIntent(openAppPendingIntent())
+            .addAction(0, getString(R.string.action_talk_now), talkNowPendingIntent())
+            .addAction(0, getString(R.string.action_stop), stopPendingIntent())
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .build()
+
+    private fun buildLiveNotification(assistantName: String): Notification {
+        val wakeEnabled = NovaPreferences.getBoolean(this, NovaPreferences.Keys.WAKE_WORD_ENABLED, false)
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle("$assistantName लाइव सुन रही है")
+            .setContentText("बात करने के लिए टैप करें")
+            .setOngoing(true)
+            .setContentIntent(openAppPendingIntent())
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+
+        if (wakeEnabled) {
+            val standbyIntent = PendingIntent.getService(
+                this,
+                3,
+                Intent(this, VoiceForegroundService::class.java).apply { action = ACTION_RETURN_TO_STANDBY },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            builder.addAction(0, getString(R.string.action_standby), standbyIntent)
+        }
+        builder.addAction(0, getString(R.string.action_stop), stopPendingIntent())
+        return builder.build()
     }
 }

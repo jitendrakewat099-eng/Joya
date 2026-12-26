@@ -22,7 +22,7 @@ class NovaAppState(context: Context) {
 
     var themeMode by mutableStateOf(
         ThemeMode.fromStored(
-            NovaPreferences.getString(appContext, NovaPreferences.Keys.THEME_MODE, ThemeMode.DARK.name)
+            NovaPreferences.getString(appContext, NovaPreferences.Keys.THEME_MODE, ThemeMode.LIGHT.name)
         )
     )
         private set
@@ -89,6 +89,31 @@ class NovaAppState(context: Context) {
 
     var wakeWordEnabled by mutableStateOf(
         NovaPreferences.getBoolean(appContext, NovaPreferences.Keys.WAKE_WORD_ENABLED, false)
+    )
+        private set
+
+    var wakePhrase by mutableStateOf(
+        NovaPreferences.getString(
+            appContext,
+            NovaPreferences.Keys.WAKE_PHRASE,
+            com.Lia.assistant.voice.WakeWordMatcher.DEFAULT_WAKE_PHRASE
+        )
+    )
+        private set
+
+    var standbyIdleSleepMinutes by mutableStateOf(
+        NovaPreferences.getInt(appContext, NovaPreferences.Keys.STANDBY_IDLE_SLEEP_MINUTES, 2)
+    )
+        private set
+
+    var lowBandwidthMode by mutableStateOf(
+        NovaPreferences.getString(appContext, NovaPreferences.Keys.LOW_BANDWIDTH_MODE, "AUTO")
+            .ifBlank { "AUTO" }
+    )
+        private set
+
+    var autoMemoryEnabled by mutableStateOf(
+        NovaPreferences.getBoolean(appContext, NovaPreferences.Keys.AUTO_MEMORY_ENABLED, true)
     )
         private set
 
@@ -310,6 +335,33 @@ class NovaAppState(context: Context) {
     fun applyWakeWordEnabled(enabled: Boolean) {
         wakeWordEnabled = enabled
         NovaPreferences.putBoolean(appContext, NovaPreferences.Keys.WAKE_WORD_ENABLED, enabled)
+    }
+
+    fun applyWakePhrase(phrase: String) {
+        val clean = phrase.trim().ifBlank { com.Lia.assistant.voice.WakeWordMatcher.DEFAULT_WAKE_PHRASE }
+        wakePhrase = clean
+        NovaPreferences.putString(appContext, NovaPreferences.Keys.WAKE_PHRASE, clean)
+    }
+
+    fun applyStandbyIdleSleepMinutes(minutes: Int) {
+        val clamped = if (minutes <= 0) 0 else minutes.coerceIn(1, 30)
+        standbyIdleSleepMinutes = clamped
+        NovaPreferences.putInt(appContext, NovaPreferences.Keys.STANDBY_IDLE_SLEEP_MINUTES, clamped)
+    }
+
+    fun applyLowBandwidthMode(mode: String) {
+        val normalized = when (mode.uppercase()) {
+            "ON" -> "ON"
+            "OFF" -> "OFF"
+            else -> "AUTO"
+        }
+        lowBandwidthMode = normalized
+        NovaPreferences.putString(appContext, NovaPreferences.Keys.LOW_BANDWIDTH_MODE, normalized)
+    }
+
+    fun applyAutoMemoryEnabled(enabled: Boolean) {
+        autoMemoryEnabled = enabled
+        NovaPreferences.putBoolean(appContext, NovaPreferences.Keys.AUTO_MEMORY_ENABLED, enabled)
     }
 
     fun applyPhoneTouchGreeting(enabled: Boolean) {

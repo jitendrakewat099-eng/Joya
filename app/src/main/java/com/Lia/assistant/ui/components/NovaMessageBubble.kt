@@ -64,20 +64,25 @@ fun NovaMessageBubble(
         }
     }
     val shape = RoundedCornerShape(
-        topStart = NovaRadii.md,
-        topEnd = NovaRadii.md,
-        bottomStart = if (message.isUser) NovaRadii.md else 6.dp,
-        bottomEnd = if (message.isUser) 6.dp else NovaRadii.md
+        topStart = 20.dp,
+        topEnd = 20.dp,
+        bottomStart = if (message.isUser) 20.dp else 6.dp,
+        bottomEnd = if (message.isUser) 6.dp else 20.dp
     )
     val bg = when {
-        message.isError -> colors.error.copy(alpha = 0.16f)
+        message.isError -> colors.error.copy(alpha = 0.14f)
         message.isUser -> colors.userBubble
         else -> colors.assistantBubble
     }
     val border = when {
-        message.isError -> colors.error.copy(alpha = 0.55f)
-        message.isUser -> colors.accent.copy(alpha = 0.32f)
-        else -> colors.surfaceBorder
+        message.isError -> colors.error.copy(alpha = 0.48f)
+        message.isUser -> androidx.compose.ui.graphics.Color.White.copy(alpha = if (colors.isDark) 0.25f else 0.7f)
+        else -> if (colors.isDark) colors.surfaceBorder else androidx.compose.ui.graphics.Color.White
+    }
+    val textColor = when {
+        message.isError -> colors.error
+        message.isUser && !colors.isDark -> androidx.compose.ui.graphics.Color(0xFF0E2547)
+        else -> colors.textPrimary
     }
 
     Column(
@@ -94,17 +99,17 @@ fun NovaMessageBubble(
         Box(
             modifier = Modifier
                 .widthIn(max = 312.dp)
-                .depthSurface(shape = shape, elevation = 4.dp)
+                .depthSurface(shape = shape, elevation = if (colors.isDark) 4.dp else 8.dp)
                 .clip(shape)
                 .background(bg)
                 .border(BorderStroke(1.dp, border), shape)
-                .padding(horizontal = NovaSpacing.lg, vertical = NovaSpacing.md)
+                .padding(horizontal = 16.dp, vertical = 12.dp)
         ) {
             Column {
                 Text(
                     text = message.text,
                     style = MaterialTheme.typography.bodyLarge,
-                    color = if (message.isError) colors.error else colors.textPrimary
+                    color = textColor
                 )
                 if (message.isForgeLaunch && onOpenForge != null) {
                     Spacer(Modifier.height(NovaSpacing.sm))
@@ -115,41 +120,48 @@ fun NovaMessageBubble(
                         icon = Icons.Default.Web
                     )
                 }
-            }
-        }
-        if (!message.isUser && !message.isStreaming) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(0.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (onCopy != null) {
-                    IconButton(onClick = onCopy) {
-                        Icon(
-                            imageVector = Icons.Default.ContentCopy,
-                            contentDescription = "Copy reply",
-                            tint = colors.textTertiary,
-                            modifier = Modifier.size(18.dp)
+                if (!message.isUser && !message.isStreaming && onCopy != null) {
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(
+                            onClick = onCopy,
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.ContentCopy,
+                                contentDescription = "Copy reply",
+                                tint = colors.textTertiary,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                        Text(
+                            text = "Copy",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.textTertiary
                         )
-                    }
-                }
-                if (onSpeak != null && !message.isError) {
-                    IconButton(onClick = onSpeak) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.VolumeUp,
-                            contentDescription = "Read reply aloud",
-                            tint = colors.textTertiary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-                if (onRetry != null) {
-                    IconButton(onClick = onRetry) {
-                        Icon(
-                            imageVector = Icons.Default.Refresh,
-                            contentDescription = "Retry reply",
-                            tint = colors.textTertiary,
-                            modifier = Modifier.size(18.dp)
-                        )
+                        if (onSpeak != null && !message.isError) {
+                            IconButton(onClick = onSpeak) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.VolumeUp,
+                                    contentDescription = "Read reply aloud",
+                                    tint = colors.textTertiary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                        if (onRetry != null) {
+                            IconButton(onClick = onRetry) {
+                                Icon(
+                                    imageVector = Icons.Default.Refresh,
+                                    contentDescription = "Retry reply",
+                                    tint = colors.textTertiary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }

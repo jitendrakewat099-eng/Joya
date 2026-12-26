@@ -22,6 +22,21 @@ object NetworkResilience {
         return min(maxMs, baseMs * multiplier)
     }
 
+    /**
+     * Determines whether low-bandwidth voice protection should be active.
+     * mode: "AUTO" (active on 0..2 bars), "ON" (forced on), or "OFF" (forced off).
+     */
+    fun shouldEnableLowBandwidth(mode: String, signalBars: Int): Boolean = when (mode.uppercase()) {
+        "ON" -> true
+        "OFF" -> false
+        else -> signalBars in 0..2
+    }
+
+    fun stalledConnectMs(lowBandwidth: Boolean): Long = if (lowBandwidth) 14_000L else 6_000L
+    fun thinkingTimeoutMs(lowBandwidth: Boolean): Long = if (lowBandwidth) 12_000L else 5_000L
+    fun toolTimeoutMs(lowBandwidth: Boolean): Long = if (lowBandwidth) 10_000L else 5_000L
+    fun maxSendFailures(lowBandwidth: Boolean): Int = if (lowBandwidth) 5 else 2
+
     fun isOnline(context: Context): Boolean {
         val cm = context.getSystemService(ConnectivityManager::class.java) ?: return false
         val active = cm.activeNetwork ?: return false

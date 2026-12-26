@@ -9,6 +9,8 @@ import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.AutomaticGainControl
 import android.media.audiofx.NoiseSuppressor
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 import kotlin.math.max
 import kotlin.math.sqrt
 
@@ -21,6 +23,13 @@ class LiveAudioIO(
         const val PLAYBACK_SAMPLE_RATE = 24_000
         const val MIC_CHUNK_BYTES = 2048
         const val SPEECH_CLARITY_GAIN = 1.22f
+        private const val MAX_PLAYBACK_QUEUE_CHUNKS = 400
+        private const val MAX_CONSECUTIVE_MIC_ERRORS = 8
+        private const val LOW_BW_BATCH_COUNT = 3
+        private const val LOW_BW_SILENCE_RMS = 0.008f
+        private const val LOW_BW_KEEPALIVE_MS = 800L
+        private const val LOW_BW_PREBUFFER_CHUNKS = 3
+        private const val LOW_BW_PREBUFFER_MAX_WAIT_MS = 300L
 
         /**
          * Applies gentle gain with soft clamping so spoken output sounds louder and clearer without clipping.
@@ -67,15 +76,29 @@ class LiveAudioIO(
     @Volatile
     private var recording = false
 
+    @Volatile
+    var isMicHealthy: Boolean = false
+        private set
+
+    @Volatile
+    var lowBandwidthMode: Boolean = false
+
     private var audioTrack: AudioTrack? = null
     private val trackLock = Any()
+    private val playbackQueue = LinkedBlockingQueue<ByteArray>(MAX_PLAYBACK_QUEUE_CHUNKS)
+    private var playbackThread: Thread? = null
+
+    @Volatile
+    private var playbackRunning = false
 
     @Volatile
     private var volume = 1.0f
 
     @SuppressLint("MissingPermission")
     fun startMic(): Boolean {
-        if (recording) return true
+        if (recording && isMicHealthy) return true
+        if (recording && !isMicHealthy) stopMic()
+
         val minBuf = AudioRecord.getMinBufferSize(
             MIC_SAMPLE_RATE,
             AudioFormat.CHANNEL_IN_MONO,
@@ -117,18 +140,63 @@ class LiveAudioIO(
         }
 
         audioRecord = recorder
+        val started = runCatching { recorder.startRecording() }.isSuccess
+        if (!started || recorder.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+            runCatching { recorder.release() }
+            audioRecord = null
+            isMicHealthy = false
+            return false
+        }
+
         recording = true
-        recorder.startRecording()
+        isMicHealthy = true
 
         micThread = Thread({
             val buf = ByteArray(MIC_CHUNK_BYTES)
+            val batch = java.io.ByteArrayOutputStream(MIC_CHUNK_BYTES * LOW_BW_BATCH_COUNT)
+            var batchCount = 0
+            var lastSentMs = System.currentTimeMillis()
+            var consecutiveErrors = 0
             while (recording) {
-                val read = recorder.read(buf, 0, buf.size)
+                val read = runCatching { recorder.read(buf, 0, buf.size) }.getOrDefault(-1)
                 if (read > 0) {
+                    consecutiveErrors = 0
                     val chunk = buf.copyOf(read)
                     val level = rms(chunk, read)
                     onMicAmplitude(level)
-                    onMicChunk(chunk)
+
+                    if (!lowBandwidthMode) {
+                        if (batchCount > 0) {
+                            onMicChunk(batch.toByteArray())
+                            batch.reset()
+                            batchCount = 0
+                        }
+                        onMicChunk(chunk)
+                        lastSentMs = System.currentTimeMillis()
+                    } else {
+                        val now = System.currentTimeMillis()
+                        val isQuiet = level < LOW_BW_SILENCE_RMS
+                        if (isQuiet && batchCount == 0 && (now - lastSentMs) < LOW_BW_KEEPALIVE_MS) {
+                            // Save upstream bandwidth during silence on 1-2 bar connections.
+                            continue
+                        }
+                        batch.write(chunk, 0, chunk.size)
+                        batchCount++
+                        if (batchCount >= LOW_BW_BATCH_COUNT || (isQuiet && (now - lastSentMs) >= LOW_BW_KEEPALIVE_MS)) {
+                            onMicChunk(batch.toByteArray())
+                            batch.reset()
+                            batchCount = 0
+                            lastSentMs = now
+                        }
+                    }
+                } else if (read < 0) {
+                    consecutiveErrors++
+                    if (read == AudioRecord.ERROR_DEAD_OBJECT || consecutiveErrors >= MAX_CONSECUTIVE_MIC_ERRORS) {
+                        isMicHealthy = false
+                        recording = false
+                        break
+                    }
+                    runCatching { Thread.sleep(25) }
                 }
             }
         }, "LiaMicCapture").apply {
@@ -140,6 +208,7 @@ class LiveAudioIO(
 
     fun stopMic() {
         recording = false
+        isMicHealthy = false
         val thread = micThread
         micThread = null
         runCatching { thread?.join(300) }
@@ -151,8 +220,59 @@ class LiveAudioIO(
         audioRecord = null
     }
 
+    private fun ensurePlaybackThread() {
+        if (playbackRunning && playbackThread?.isAlive == true) return
+        playbackRunning = true
+        playbackThread = Thread({
+            var needsPrebuffer = true
+            while (playbackRunning) {
+                val chunk = try {
+                    playbackQueue.poll(100, TimeUnit.MILLISECONDS)
+                } catch (_: InterruptedException) {
+                    continue
+                }
+                if (chunk == null) {
+                    needsPrebuffer = true
+                    continue
+                }
+
+                // On 1-2 bar slow connections, wait briefly for a tiny cushion so audio plays smoothly without breaking.
+                if (lowBandwidthMode && needsPrebuffer) {
+                    val startWait = System.currentTimeMillis()
+                    while (playbackRunning &&
+                        playbackQueue.size + 1 < LOW_BW_PREBUFFER_CHUNKS &&
+                        (System.currentTimeMillis() - startWait) < LOW_BW_PREBUFFER_MAX_WAIT_MS
+                    ) {
+                        runCatching { Thread.sleep(25) }
+                    }
+                    needsPrebuffer = false
+                } else {
+                    needsPrebuffer = false
+                }
+
+                synchronized(trackLock) {
+                    val track = ensureAudioTrackLocked() ?: return@synchronized
+                    if (track.playState != AudioTrack.PLAYSTATE_PLAYING) {
+                        runCatching { track.play() }
+                    }
+                    runCatching {
+                        track.write(chunk, 0, chunk.size, AudioTrack.WRITE_BLOCKING)
+                    }
+                }
+            }
+        }, "LiaAudioPlayback").apply {
+            priority = Thread.MAX_PRIORITY - 1
+            isDaemon = true
+            start()
+        }
+    }
+
     private fun ensureAudioTrackLocked(): AudioTrack? {
-        audioTrack?.let { return it }
+        audioTrack?.let {
+            if (it.state == AudioTrack.STATE_INITIALIZED) return it
+            runCatching { it.release() }
+            audioTrack = null
+        }
         val minBuf = AudioTrack.getMinBufferSize(
             PLAYBACK_SAMPLE_RATE,
             AudioFormat.CHANNEL_OUT_MONO,
@@ -174,7 +294,7 @@ class LiveAudioIO(
                         .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                         .build()
                 )
-                .setBufferSizeInBytes(minBuf * 2)
+                .setBufferSizeInBytes(minBuf * 3)
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build()
         }.getOrNull() ?: return null
@@ -184,20 +304,22 @@ class LiveAudioIO(
         return track
     }
 
+    /**
+     * Non-blocking enqueue so OkHttp's WebSocket reader thread never stalls or deadlocks on AudioTrack.write.
+     */
     fun playChunk(bytes: ByteArray): Float {
         if (bytes.isEmpty()) return 0f
         val boosted = applySpeechClarityGain(bytes)
-        synchronized(trackLock) {
-            val track = ensureAudioTrackLocked() ?: return 0f
-            if (track.playState != AudioTrack.PLAYSTATE_PLAYING) {
-                runCatching { track.play() }
-            }
-            runCatching { track.write(boosted, 0, boosted.size, AudioTrack.WRITE_BLOCKING) }
+        ensurePlaybackThread()
+        if (!playbackQueue.offer(boosted)) {
+            playbackQueue.poll()
+            playbackQueue.offer(boosted)
         }
         return rms(boosted)
     }
 
     fun flushPlayback() {
+        playbackQueue.clear()
         synchronized(trackLock) {
             val track = audioTrack ?: return
             runCatching {
@@ -218,6 +340,12 @@ class LiveAudioIO(
 
     fun release() {
         stopMic()
+        playbackRunning = false
+        playbackQueue.clear()
+        val pThread = playbackThread
+        playbackThread = null
+        runCatching { pThread?.interrupt() }
+        runCatching { pThread?.join(300) }
         synchronized(trackLock) {
             runCatching { audioTrack?.stop() }
             runCatching { audioTrack?.release() }

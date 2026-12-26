@@ -4,6 +4,8 @@
     <string name="notification_channel_forge_name">Website Forge</string>
     <string name="notification_channel_forge_desc">Notifies when a generated website is ready</string>
     <string name="action_stop">Stop</string>
+    <string name="action_talk_now">Talk now</string>
+    <string name="action_standby">Standby</string>
     <string name="accessibility_service_label">Joya Screen Assistant</string>
     <string name="accessibility_service_description">Allows Joya (direct build) to read the active screen, tap buttons, type into focused fields, and scroll when you explicitly ask.</string>
     <string name="voice_service_description">Active microphone voice session</string>

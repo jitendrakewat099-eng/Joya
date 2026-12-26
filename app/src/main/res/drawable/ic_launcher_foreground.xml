@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/lia_launcher_pearl_1797851948583"
+        android:drawable="@drawable/joya_launcher_icon_cropped"
         android:gravity="center" />
 </layer-list>

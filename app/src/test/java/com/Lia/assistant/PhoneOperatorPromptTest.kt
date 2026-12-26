@@ -28,4 +28,17 @@ class PhoneOperatorPromptTest {
         assertTrue(prompt.contains("स्क्रीन चालू कर दूँ?"))
         assertTrue(prompt.contains("क्या जितेंद्र जी ने यही कहा था, और इतना ही?"))
     }
+
+    @Test
+    fun personalCompanionRulesAreIncludedInSystemPrompt() {
+        val prompt = PersonalityPromptBuilder.build(
+            personality = Personality.FRIENDLY,
+            language = LanguagePreference.HINDI
+        )
+        assertTrue(prompt.contains("जी बताइए, मैं तैयार हूँ! आज क्या काम करना है?"))
+        assertTrue(prompt.contains("कॉपी-पेस्ट"))
+        assertTrue(prompt.contains("Make.com, n8n, ElevenLabs, Vapi"))
+        assertTrue(prompt.contains("बिना कोडिंग"))
+        assertTrue(prompt.contains("ग़लती सुधारना व स्मार्ट सुझाव"))
+    }
 }

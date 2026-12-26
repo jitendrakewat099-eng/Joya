@@ -85,6 +85,10 @@ object NovaPreferences {
         const val LIFE_UDHAR_JSON = "life_udhar_json"
         const val LIFE_PEOPLE_JSON = "life_people_json"
         const val LIFE_USAGE_JSON = "life_usage_json"
+        const val WAKE_PHRASE = "wake_phrase"
+        const val STANDBY_IDLE_SLEEP_MINUTES = "standby_idle_sleep_minutes"
+        const val LOW_BANDWIDTH_MODE = "low_bandwidth_mode"
+        const val AUTO_MEMORY_ENABLED = "auto_memory_enabled"
     }
 
     private fun prefs(context: Context): SharedPreferences =
