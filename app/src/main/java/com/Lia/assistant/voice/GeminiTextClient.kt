@@ -23,6 +23,26 @@ object GeminiTextClient {
     private const val BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
 
+    /**
+     * Ordered automatic failover chain for text, reasoning, coding, multimodal, and lightweight tasks.
+     * When any model returns 404/429/5xx or times out, Joya automatically cools it down and jumps to the next model.
+     */
+    val TEXT_MODEL_CHAIN: List<String> = listOf(
+        "gemini-helium",
+        "gemini-4-hydrogen",
+        "gemini-3.8-flash",
+        "gemini-3.6-flash",
+        "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite",
+        "gemini-3-flash-preview",
+        "gemma-4-31b-it",
+        "gemma-4-26b-a4b-it"
+    )
+
+    private const val COOLDOWN_NOT_FOUND_MS = 30 * 60_000L
+    private const val COOLDOWN_RATE_LIMIT_MS = 90_000L
+    private const val COOLDOWN_SERVER_ERROR_MS = 30_000L
+
     internal val httpClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
@@ -32,47 +52,71 @@ object GeminiTextClient {
     @Volatile
     private var cachedModel: String? = null
 
+    @Volatile
+    private var cachedDiscoveredModels: List<String>? = null
+
+    private val modelCooldownUntilMs = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
     fun clearModelCache() {
         cachedModel = null
+        cachedDiscoveredModels = null
+        modelCooldownUntilMs.clear()
     }
 
-    internal suspend fun resolveModel(apiKey: String): Result<String> = withContext(Dispatchers.IO) {
-        cachedModel?.let { return@withContext Result.success(it) }
-        val cleanKey = apiKey.trim()
-        if (cleanKey.isEmpty()) {
-            return@withContext Result.failure(IllegalArgumentException("Gemini API key is missing."))
+    internal fun markModelCooldown(model: String, httpCode: Int, nowMs: Long = System.currentTimeMillis()) {
+        val duration = when (httpCode) {
+            404 -> COOLDOWN_NOT_FOUND_MS
+            429 -> COOLDOWN_RATE_LIMIT_MS
+            in 500..599 -> COOLDOWN_SERVER_ERROR_MS
+            else -> 0L
         }
-        val request = Request.Builder()
-            .url("$BASE_URL/models")
-            .header("x-goog-api-key", cleanKey)
-            .get()
-            .build()
+        if (duration > 0L) {
+            modelCooldownUntilMs[model] = nowMs + duration
+        }
+    }
 
-        try {
-            httpClient.newCall(request).execute().use { response ->
-                val bodyStr = response.body?.string().orEmpty()
-                if (!response.isSuccessful) {
-                    val reason = parseApiErrorReason(bodyStr)
-                    return@withContext Result.failure(
-                        IOException("HTTP ${response.code}: $reason")
-                    )
+    internal fun isModelCoolingDown(model: String, nowMs: Long = System.currentTimeMillis()): Boolean {
+        val until = modelCooldownUntilMs[model] ?: return false
+        if (nowMs >= until) {
+            modelCooldownUntilMs.remove(model)
+            return false
+        }
+        return true
+    }
+
+    internal fun buildFailoverChain(
+        discoveredModels: List<String>,
+        nowMs: Long = System.currentTimeMillis()
+    ): List<String> {
+        val ordered = LinkedHashSet<String>()
+        val discoveredSet = discoveredModels.map { it.removePrefix("models/").trim() }.toSet()
+        if (discoveredSet.isNotEmpty()) {
+            // Prefer exact user-requested models that the API key actually exposes first.
+            TEXT_MODEL_CHAIN.forEach { if (it in discoveredSet) ordered.add(it) }
+            // Keep any extra generateContent flash models discovered from /models as tail fallbacks.
+            discoveredModels
+                .map { it.removePrefix("models/").trim() }
+                .filter { name ->
+                    val lower = name.lowercase()
+                    name.isNotEmpty() &&
+                        lower.contains("flash") &&
+                        !lower.contains("live") &&
+                        !lower.contains("image") &&
+                        !lower.contains("tts")
                 }
-                val chosen = pickBestModelFromListJson(bodyStr)
-                    ?: return@withContext Result.failure(
-                        IOException("No compatible Gemini generateContent model was found.")
-                    )
-                cachedModel = chosen
-                Result.success(chosen)
-            }
-        } catch (e: IOException) {
-            Result.failure(IOException("Couldn't reach Gemini. Check your internet connection."))
+                .forEach { ordered.add(it) }
         }
+        // Always include the full user-requested chain so failover works even if /models failed or cached stale.
+        TEXT_MODEL_CHAIN.forEach { ordered.add(it) }
+
+        val healthy = ordered.filterNot { isModelCoolingDown(it, nowMs) }
+        return if (healthy.isNotEmpty()) healthy else ordered.toList()
     }
 
-    internal fun pickBestModelFromListJson(rawJson: String): String? {
-        val root = runCatching { JSONObject(rawJson) }.getOrNull() ?: return null
-        val models = root.optJSONArray("models") ?: return null
-        var fallback: String? = null
+    internal fun extractDiscoveredModels(rawJson: String): List<String> {
+        val root = runCatching { JSONObject(rawJson) }.getOrNull() ?: return emptyList()
+        val models = root.optJSONArray("models") ?: return emptyList()
+        val result = mutableListOf<String>()
         for (i in 0 until models.length()) {
             val m = models.optJSONObject(i) ?: continue
             val name = m.optString("name").removePrefix("models/").trim()
@@ -81,18 +125,65 @@ object GeminiTextClient {
             val supportsGenerate = (0 until methods.length()).any {
                 methods.optString(it) == "generateContent"
             }
-            if (!supportsGenerate) continue
-            if (fallback == null) fallback = name
+            if (supportsGenerate) {
+                result.add(name)
+            }
+        }
+        return result
+    }
+
+    private suspend fun discoverModelsIfNeeded(apiKey: String): List<String> = withContext(Dispatchers.IO) {
+        cachedDiscoveredModels?.let { return@withContext it }
+        val cleanKey = apiKey.trim()
+        if (cleanKey.isEmpty()) return@withContext emptyList()
+        val request = Request.Builder()
+            .url("$BASE_URL/models")
+            .header("x-goog-api-key", cleanKey)
+            .get()
+            .build()
+        runCatching {
+            httpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@use emptyList()
+                val bodyStr = response.body?.string().orEmpty()
+                val discovered = extractDiscoveredModels(bodyStr)
+                if (discovered.isNotEmpty()) {
+                    cachedDiscoveredModels = discovered
+                }
+                discovered
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    internal suspend fun resolveModel(apiKey: String): Result<String> = withContext(Dispatchers.IO) {
+        val cached = cachedModel
+        if (cached != null && !isModelCoolingDown(cached)) {
+            return@withContext Result.success(cached)
+        }
+        val cleanKey = apiKey.trim()
+        if (cleanKey.isEmpty()) {
+            return@withContext Result.failure(IllegalArgumentException("Gemini API key is missing."))
+        }
+        val discovered = discoverModelsIfNeeded(cleanKey)
+        val chosen = buildFailoverChain(discovered).firstOrNull()
+            ?: return@withContext Result.failure(
+                IOException("No compatible Gemini generateContent model was found.")
+            )
+        cachedModel = chosen
+        Result.success(chosen)
+    }
+
+    internal fun pickBestModelFromListJson(rawJson: String): String? {
+        val discovered = extractDiscoveredModels(rawJson)
+        if (discovered.isEmpty()) return null
+        val discoveredSet = discovered.toSet()
+        TEXT_MODEL_CHAIN.firstOrNull { it in discoveredSet }?.let { return it }
+        return discovered.firstOrNull { name ->
             val lower = name.lowercase()
-            if (lower.contains("flash") &&
+            lower.contains("flash") &&
                 !lower.contains("live") &&
                 !lower.contains("image") &&
                 !lower.contains("tts")
-            ) {
-                return name
-            }
-        }
-        return fallback
+        } ?: discovered.firstOrNull()
     }
 
     suspend fun reply(
@@ -123,56 +214,83 @@ object GeminiTextClient {
 
         var lastError = "Couldn't reach Gemini. Check your connection and try again."
         for (candidateKey in healthyKeys) {
-            val model = resolveModel(candidateKey).getOrElse { err ->
-                lastError = err.message ?: lastError
-                continue
-            }
+            val discovered = discoverModelsIfNeeded(candidateKey)
+            val candidates = buildFailoverChain(discovered)
+            var keyInvalid = false
+            var sawQuotaOrServerError = false
 
-            val payload = JSONObject()
-                .put(
-                    "systemInstruction",
-                    JSONObject().put(
-                        "parts",
-                        JSONArray().put(JSONObject().put("text", systemInstruction))
-                    )
-                )
-                .put("contents", contents)
-
-            val request = Request.Builder()
-                .url("$BASE_URL/models/$model:generateContent")
-                .header("x-goog-api-key", candidateKey)
-                .post(payload.toString().toRequestBody(JSON_MEDIA))
-                .build()
-
-            try {
-                httpClient.newCall(request).execute().use { response ->
-                    val bodyStr = response.body?.string().orEmpty()
-                    if (!response.isSuccessful) {
-                        ApiBudgetManager.markKeyError(candidateKey, response.code)
-                        val reason = parseApiErrorReason(bodyStr)
-                        lastError = when (response.code) {
-                            401, 403 -> "Invalid Gemini API key (HTTP ${response.code})."
-                            429 -> "Rate limit reached. Trying next key or retry shortly."
-                            503 -> "Gemini is busy right now. Try again shortly."
-                            else -> "Gemini error (HTTP ${response.code}): $reason"
+            for (model in candidates) {
+                val payload = JSONObject()
+                    .put("contents", contents)
+                    .apply {
+                        // Gemma instruction-tuned models may also accept systemInstruction on v1beta;
+                        // include it cleanly for all Gemini & Gemma models.
+                        if (systemInstruction.isNotBlank()) {
+                            put(
+                                "systemInstruction",
+                                JSONObject().put(
+                                    "parts",
+                                    JSONArray().put(JSONObject().put("text", systemInstruction))
+                                )
+                            )
                         }
-                        if (response.code == 429 || response.code in 500..599) {
+                    }
+
+                val request = Request.Builder()
+                    .url("$BASE_URL/models/$model:generateContent")
+                    .header("x-goog-api-key", candidateKey)
+                    .post(payload.toString().toRequestBody(JSON_MEDIA))
+                    .build()
+
+                try {
+                    httpClient.newCall(request).execute().use { response ->
+                        val bodyStr = response.body?.string().orEmpty()
+                        if (!response.isSuccessful) {
+                            val code = response.code
+                            val reason = parseApiErrorReason(bodyStr)
+                            if (code == 401 || code == 403) {
+                                ApiBudgetManager.markKeyError(candidateKey, code)
+                                lastError = "Invalid Gemini API key (HTTP $code)."
+                                keyInvalid = true
+                                return@use
+                            }
+                            if (code == 404 || code == 429 || code in 500..599) {
+                                markModelCooldown(model, code)
+                                if (code == 429 || code in 500..599) {
+                                    sawQuotaOrServerError = true
+                                }
+                                lastError = when (code) {
+                                    404 -> "Model $model unavailable — trying next model."
+                                    429 -> "Rate limit on $model — switching to backup model."
+                                    else -> "Gemini busy on $model (HTTP $code) — switching to backup model."
+                                }
+                                // Move on to next model immediately.
+                                return@use
+                            }
+                            lastError = "Gemini error ($model, HTTP $code): $reason"
                             return@use
                         }
-                        return@withContext ChatReplyResult.Error(lastError)
+                        val text = extractReplyText(bodyStr)
+                        if (text.isNullOrBlank()) {
+                            lastError = "Empty or filtered reply from $model — trying next model."
+                            return@use
+                        }
+                        val trimmed = text.trim()
+                        cachedModel = model
+                        if (canUseCache) {
+                            ApiBudgetManager.putCachedReply(lastUserPrompt, trimmed, model)
+                        }
+                        return@withContext ChatReplyResult.Success(trimmed, model)
                     }
-                    val text = extractReplyText(bodyStr)
-                    if (text.isNullOrBlank()) {
-                        return@withContext ChatReplyResult.Error("Gemini returned an empty or filtered reply.")
-                    }
-                    val trimmed = text.trim()
-                    if (canUseCache) {
-                        ApiBudgetManager.putCachedReply(lastUserPrompt, trimmed, model)
-                    }
-                    return@withContext ChatReplyResult.Success(trimmed, model)
+                } catch (_: IOException) {
+                    markModelCooldown(model, 503)
+                    lastError = "Couldn't reach $model — trying backup model."
                 }
-            } catch (_: IOException) {
-                lastError = "Couldn't reach Gemini. Check your connection and try again."
+                if (keyInvalid) break
+            }
+
+            if (sawQuotaOrServerError && !keyInvalid) {
+                ApiBudgetManager.markKeyError(candidateKey, 429)
             }
         }
         ChatReplyResult.Error(lastError)

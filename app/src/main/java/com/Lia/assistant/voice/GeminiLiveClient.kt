@@ -17,8 +17,9 @@ class GeminiLiveClient(
     val model: String = MODEL
 ) {
     companion object {
-        const val MODEL = "models/gemini-live-1"
+        const val MODEL = "models/gemini-live-duplex-1"
         val LIVE_MODEL_CHAIN: List<String> = listOf(
+            "models/gemini-live-duplex-1",
             "models/gemini-live-1",
             "models/gemini-4-live",
             "models/gemini-2.5-flash-native-audio-preview-12-2025"
@@ -125,7 +126,7 @@ class GeminiLiveClient(
                         429 -> "Rate limit reached$codeInfo. Try again shortly."
                         else -> "Connection interrupted$codeInfo."
                     }
-                    if (!setupSucceeded && code == 404) {
+                    if (!setupSucceeded && (code == 404 || code == 429)) {
                         listener.onSetupRejected(code, reason)
                     } else {
                         listener.onError(reason)

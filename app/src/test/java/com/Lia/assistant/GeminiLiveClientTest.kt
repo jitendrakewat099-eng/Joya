@@ -22,12 +22,14 @@ class GeminiLiveClientTest {
     }
 
     @Test
-    fun primaryModelAndChainExcludeGemini31() {
-        assertEquals("models/gemini-live-1", GeminiLiveClient.MODEL)
+    fun primaryModelAndChainStartWithDuplexAndExclude31Live() {
+        assertEquals("models/gemini-live-duplex-1", GeminiLiveClient.MODEL)
+        assertTrue(GeminiLiveClient.LIVE_MODEL_CHAIN.contains("models/gemini-live-duplex-1"))
         assertTrue(GeminiLiveClient.LIVE_MODEL_CHAIN.contains("models/gemini-live-1"))
         assertTrue(GeminiLiveClient.LIVE_MODEL_CHAIN.contains("models/gemini-4-live"))
+        assertTrue(GeminiLiveClient.LIVE_MODEL_CHAIN.contains("models/gemini-2.5-flash-native-audio-preview-12-2025"))
         assertFalse(GeminiLiveClient.MODEL.contains("3.1"))
-        assertTrue(GeminiLiveClient.LIVE_MODEL_CHAIN.none { it.contains("3.1") })
+        assertTrue(GeminiLiveClient.LIVE_MODEL_CHAIN.none { it.contains("3.1-flash-live") })
     }
 
     @Test
@@ -39,7 +41,7 @@ class GeminiLiveClientTest {
             resumptionHandle = null
         )
         val setup = payload.getJSONObject("setup")
-        assertEquals("models/gemini-live-1", setup.getString("model"))
+        assertEquals("models/gemini-live-duplex-1", setup.getString("model"))
         assertTrue(setup.has("contextWindowCompression"))
         assertTrue(setup.getJSONObject("contextWindowCompression").has("slidingWindow"))
         val resumption = setup.getJSONObject("sessionResumption")
