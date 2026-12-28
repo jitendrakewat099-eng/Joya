@@ -32,7 +32,7 @@ data class MessageAssistantConfig(
     val vipSenders: List<String> = emptyList(),
     val urgentKeywords: List<String> = emptyList(),
     val allowStrangers: Boolean = false,
-    val sessionMinutes: Int = 7, // Default inside 5-10 min window
+    val sessionMinutes: Int = 5, // Default 5 min inside 5-10 min window
     val tone: AssistantReplyTone = AssistantReplyTone.FORMAL,
     val replyLanguage: String = "AUTO", // AUTO, HI, EN
     val sleepUrgentOnly: Boolean = true,
@@ -272,7 +272,7 @@ object MessageAssistantStore {
                     reply = if (lang == "en") {
                         "Yes, honestly I am Jitendra ji's AI assistant, not human. He will reply himself soon."
                     } else {
-                        "जी सच कहूँ तो मैं जितेंद्र जी का AI असिस्टेंट हूँ, इंसान नहीं। वे लौटकर खुद बात करेंगे।"
+                        "जी सच कहूँ तो मैं जितेंद्र जी की AI असिस्टेंट हूँ, इंसान नहीं। वे लौटकर खुद बात करेंगे।"
                     }
                     action = AssistantReplyAction.SEND
                     markDisclosed = true
@@ -282,18 +282,24 @@ object MessageAssistantStore {
                     reply = if (lang == "en") {
                         "I cannot confirm times or promises on Jitendra ji's behalf. He will confirm himself."
                     } else {
-                        "मैं जितेंद्र जी की तरफ़ से समय या वादा पक्का नहीं कर सकता। वे खुद ही बताएँगे।"
+                        "मैं जितेंद्र जी की तरफ़ से समय या वादा पक्का नहीं कर सकती। वे खुद ही बताएँगे।"
                     }
                     action = AssistantReplyAction.SEND
                     markDisclosed = true
                     markWrapped = false
                 }
                 else -> {
+                    val lower = incomingText.trim().lowercase(Locale.ROOT)
+                    val isGreeting = lower.contains("नमस्ते") || lower.contains("namaste") ||
+                        lower == "hi" || lower == "hello" || lower.contains("प्रणाम")
                     reply = if (lang == "en") {
-                        "Noted. I'll pass this message to Jitendra ji and he will get back to you."
+                        if (isGreeting) "Hello! I'm Jitendra's AI assistant. How can I help? I'll tell him everything you say."
+                        else "Noted. I'll pass this message to Jitendra ji and he will get back to you."
                     } else {
-                        if (config.tone == AssistantReplyTone.FRIENDLY) {
-                            "जी ठीक है, मैंने नोट कर लिया है। जितेंद्र जी आते ही देख लेंगे।"
+                        if (isGreeting) {
+                            "नमस्ते जी! बताइए क्या काम था? मैं जितेंद्र जी को आपका पूरा संदेश बता दूँगी।"
+                        } else if (config.tone == AssistantReplyTone.FRIENDLY) {
+                            "जी ठीक है, मैंने नोट कर लिया है। जितेंद्र जी आते ही पूरा पढ़ लेंगे।"
                         } else {
                             "जी, मैंने आपका संदेश नोट कर लिया है। जितेंद्र जी खुद लौटकर जवाब देंगे।"
                         }
@@ -344,14 +350,14 @@ object MessageAssistantStore {
             }
         }
         val base = if (tone == AssistantReplyTone.FRIENDLY) {
-            "नमस्ते, मैं जितेंद्र जी का असिस्टेंट हूँ। वे अभी थोड़ा व्यस्त हैं, लौटकर बात करेंगे।"
+            "नमस्ते, मैं जितेंद्र जी की असिस्टेंट हूँ। वे अभी थोड़ा व्यस्त हैं — बताइए क्या काम था, मैं उन्हें बता दूँगी।"
         } else {
-            "नमस्ते, मैं जितेंद्र जी का असिस्टेंट हूँ। वे अभी व्यस्त हैं और खुद लौटकर जवाब देंगे।"
+            "नमस्ते, मैं जितेंद्र जी की असिस्टेंट हूँ। वे अभी व्यस्त हैं — अपना संदेश बता दीजिए, मैं उन्हें पूरा बता दूँगी।"
         }
         return when {
-            isHumanAsk -> "नमस्ते, सच बताऊँ तो मैं जितेंद्र जी का AI असिस्टेंट हूँ, इंसान नहीं। वे लौटकर खुद जवाब देंगे।"
-            isPromiseAsk -> "$base मैं समय या वादा पक्का नहीं कर सकता।"
-            isMissedCall -> "$base क्या काम था, बता दीजिए मैं नोट कर लूँगा।"
+            isHumanAsk -> "नमस्ते, सच बताऊँ तो मैं जितेंद्र जी की AI असिस्टेंट हूँ, इंसान नहीं। वे लौटकर खुद जवाब देंगे।"
+            isPromiseAsk -> "$base मैं समय या वादा पक्का नहीं कर सकती।"
+            isMissedCall -> "$base क्या काम था, बता दीजिए मैं नोट कर लूँगी।"
             note.isNotEmpty() -> "$base $note"
             else -> base
         }

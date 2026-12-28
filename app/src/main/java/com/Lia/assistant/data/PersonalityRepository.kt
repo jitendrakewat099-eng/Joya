@@ -26,7 +26,7 @@ object PersonalityRepository {
                 fallbackPrefValue = NovaPreferences.getString(
                     appCtx,
                     NovaPreferences.Keys.PERSONALITY,
-                    Personality.NORMAL.name
+                    Personality.GF_MODE.name
                 )
             )
         }

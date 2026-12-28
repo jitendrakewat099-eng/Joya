@@ -89,6 +89,14 @@ object NovaPreferences {
         const val STANDBY_IDLE_SLEEP_MINUTES = "standby_idle_sleep_minutes"
         const val LOW_BANDWIDTH_MODE = "low_bandwidth_mode"
         const val AUTO_MEMORY_ENABLED = "auto_memory_enabled"
+        const val JOYA_PATTERN_HASH = "joya_pattern_hash"
+        const val JOYA_PATTERN_SALT = "joya_pattern_salt"
+        const val JOYA_PATTERN_ENABLED = "joya_pattern_enabled"
+        const val JOYA_VOICE_UNLOCK_PHRASE = "joya_voice_unlock_phrase"
+        const val STORY_USED_IDS_JSON = "story_used_ids_json"
+        const val AUTO_READ_ALL_NOTIFICATIONS = "auto_read_all_notifications"
+        const val AUTO_ANSWER_CALLS_ENABLED = "auto_answer_calls_enabled"
+        const val LIGHTING_3D_ENABLED = "lighting_3d_enabled"
     }
 
     private fun prefs(context: Context): SharedPreferences =

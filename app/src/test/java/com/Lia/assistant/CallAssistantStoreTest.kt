@@ -43,7 +43,7 @@ class CallAssistantStoreTest {
 
     @Test
     fun buildsExactAnswerForMeDisclosureClosingAndHiddenReport() {
-        assertTrue(CallAssistantStore.buildAnswerForMeGreetingHindi("जितेंद्र").contains("मैं जितेंद्र का सहायक हूँ"))
+        assertTrue(CallAssistantStore.buildAnswerForMeGreetingHindi("जितेंद्र").contains("मैं जितेंद्र की असिस्टेंट हूँ"))
         assertTrue(CallAssistantStore.buildAnswerForMeClosingHindi().contains("धन्यवाद"))
         assertEquals("6 मिनट", CallAssistantStore.formatDurationHindi(360))
 

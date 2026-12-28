@@ -26,10 +26,12 @@ object WakeWordMatcher {
 
     private val BUILT_IN_VARIANTS = listOf(
         "हे जोया", "हे ज़ोया", "हे जॉय", "हेय जोया", "हेय ज़ोया",
+        "है जोया", "है ज़ोया", "हे जो यार", "है जो यार", "हाय जो यार", "ओ जोया", "अरे जो यार",
         "सुनो जोया", "सुनो ज़ोया", "हेलो जोया", "हेलो ज़ोया",
         "हाय जोया", "हाय ज़ोया", "अरे जोया", "अरे ज़ोया",
         "ओके जोया", "ओके ज़ोया",
         "hey joya", "hey zoya", "hi joya", "hi zoya",
+        "hay joya", "he joya", "hey joyar", "hai joya", "hai joyar",
         "hello joya", "hello zoya", "ok joya", "ok zoya",
         "suno joya", "suno zoya", "are joya", "are zoya",
         "hey lia", "hi lia", "hello lia"

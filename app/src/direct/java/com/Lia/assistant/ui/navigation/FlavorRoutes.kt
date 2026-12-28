@@ -1,7 +1,11 @@
 package com.Lia.assistant.ui.navigation
 
+import android.Manifest
 import android.content.Intent
+import android.os.Build
 import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -14,14 +18,23 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccessibilityNew
+import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.MarkChatRead
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.compose.composable
+import com.Lia.assistant.action.IncomingCallAnnouncer
 import com.Lia.assistant.action.NovaAccessibilityService
+import com.Lia.assistant.agent.whatsapp.LiaNotificationListenerService
 import com.Lia.assistant.ui.components.NovaButton
 import com.Lia.assistant.ui.components.NovaButtonStyle
 import com.Lia.assistant.ui.components.NovaGlassCard
@@ -46,12 +59,45 @@ fun NavGraphBuilder.registerAccessibilityDisclosureRoute(onBack: () -> Unit) {
 fun FlavorAccessibilitySettingsRows(onOpenDisclosure: () -> Unit) {
     val context = LocalContext.current
     val enabled = NovaAccessibilityService.isEnabled(context)
+    val notifEnabled = LiaNotificationListenerService.isEnabled(context)
+    var callPermsGranted by remember { mutableStateOf(IncomingCallAnnouncer.hasPermissions(context)) }
+    val callPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        callPermsGranted = IncomingCallAnnouncer.hasPermissions(context)
+    }
+
     NovaSettingsRow(
         icon = Icons.Default.AccessibilityNew,
         title = "Screen Control (Direct)",
-        subtitle = "Optional Accessibility assistant for taps & reading",
+        subtitle = "Optional Accessibility assistant for taps, Story stickers & reading",
         value = if (enabled) "On" else "Off",
         onClick = onOpenDisclosure
+    )
+    NovaSettingsRow(
+        icon = Icons.Default.MarkChatRead,
+        title = "Message Reader (Notifications)",
+        subtitle = "WhatsApp, Instagram DM, Telegram, SMS & Call alerts sunane ke liye",
+        value = if (notifEnabled) "On" else "Off",
+        onClick = {
+            context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+        }
+    )
+    NovaSettingsRow(
+        icon = Icons.Default.Call,
+        title = "Call Reader & Answer",
+        subtitle = "Call aane par naam batane aur bolne par uthane/katne ke liye",
+        value = if (callPermsGranted) "On" else "Allow",
+        onClick = {
+            val perms = buildList {
+                add(Manifest.permission.READ_PHONE_STATE)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    add(Manifest.permission.ANSWER_PHONE_CALLS)
+                }
+            }.toTypedArray()
+            callPermLauncher.launch(perms)
+        },
+        modifier = Modifier.testTag("call_permissions_row")
     )
 }
 

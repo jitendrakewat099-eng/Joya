@@ -353,12 +353,13 @@ fun NovaSettingsRow(
     checked: Boolean? = null,
     onCheckedChange: ((Boolean) -> Unit)? = null,
     iconTint: Color? = null,
+    modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null
 ) {
     val colors = LocalNovaColors.current
     val resolvedTint = iconTint ?: colors.accent
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = 56.dp)
             .clip(RoundedCornerShape(NovaRadii.sm))

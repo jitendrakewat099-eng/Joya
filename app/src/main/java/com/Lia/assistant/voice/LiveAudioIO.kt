@@ -26,8 +26,8 @@ class LiveAudioIO(
         private const val MAX_PLAYBACK_QUEUE_CHUNKS = 400
         private const val MAX_CONSECUTIVE_MIC_ERRORS = 8
         private const val LOW_BW_BATCH_COUNT = 3
-        private const val LOW_BW_SILENCE_RMS = 0.008f
-        private const val LOW_BW_KEEPALIVE_MS = 800L
+        private const val LOW_BW_SILENCE_RMS = 0.0028f
+        private const val LOW_BW_KEEPALIVE_MS = 650L
         private const val LOW_BW_PREBUFFER_CHUNKS = 3
         private const val LOW_BW_PREBUFFER_MAX_WAIT_MS = 300L
 
@@ -105,24 +105,34 @@ class LiveAudioIO(
             AudioFormat.ENCODING_PCM_16BIT
         )
         if (minBuf <= 0) return false
-        val bufferSize = max(minBuf, 4096)
+        val bufferSize = max(minBuf * 2, 8192)
 
-        val recorder = runCatching {
-            AudioRecord(
-                MediaRecorder.AudioSource.VOICE_COMMUNICATION,
-                MIC_SAMPLE_RATE,
-                AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_16BIT,
-                bufferSize
-            )
-        }.getOrNull() ?: return false
-
-        if (recorder.state != AudioRecord.STATE_INITIALIZED) {
-            recorder.release()
-            return false
+        val candidateSources = intArrayOf(
+            MediaRecorder.AudioSource.VOICE_RECOGNITION,
+            MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+            MediaRecorder.AudioSource.MIC
+        )
+        var recorder: AudioRecord? = null
+        for (source in candidateSources) {
+            val attempt = runCatching {
+                AudioRecord(
+                    source,
+                    MIC_SAMPLE_RATE,
+                    AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                    bufferSize
+                )
+            }.getOrNull()
+            if (attempt != null && attempt.state == AudioRecord.STATE_INITIALIZED) {
+                recorder = attempt
+                break
+            } else {
+                runCatching { attempt?.release() }
+            }
         }
+        val activeRecorder = recorder ?: return false
 
-        val sessionId = recorder.audioSessionId
+        val sessionId = activeRecorder.audioSessionId
         runCatching {
             if (AcousticEchoCanceler.isAvailable()) {
                 aec = AcousticEchoCanceler.create(sessionId)?.apply { enabled = true }
@@ -139,10 +149,10 @@ class LiveAudioIO(
             }
         }
 
-        audioRecord = recorder
-        val started = runCatching { recorder.startRecording() }.isSuccess
-        if (!started || recorder.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
-            runCatching { recorder.release() }
+        audioRecord = activeRecorder
+        val started = runCatching { activeRecorder.startRecording() }.isSuccess
+        if (!started || activeRecorder.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+            runCatching { activeRecorder.release() }
             audioRecord = null
             isMicHealthy = false
             return false
@@ -158,7 +168,7 @@ class LiveAudioIO(
             var lastSentMs = System.currentTimeMillis()
             var consecutiveErrors = 0
             while (recording) {
-                val read = runCatching { recorder.read(buf, 0, buf.size) }.getOrDefault(-1)
+                val read = runCatching { activeRecorder.read(buf, 0, buf.size) }.getOrDefault(-1)
                 if (read > 0) {
                     consecutiveErrors = 0
                     val chunk = buf.copyOf(read)

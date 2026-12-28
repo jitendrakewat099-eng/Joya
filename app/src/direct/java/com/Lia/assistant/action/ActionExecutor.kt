@@ -116,7 +116,8 @@ object ActionExecutor {
             }
 
             "execute_social_media_task" -> SocialAgentController.startTask(context, args)
-            "social_media_task_control" -> SocialAgentController.controlTask(args)
+            "social_media_task_control" -> SocialAgentController.controlTask(context, args)
+            "post_instagram_story" -> handlePostInstagramStory(context, args)
             "execute_whatsapp_task" -> WhatsAppAgent.execute(context, args)
             "whatsapp_task_control" -> WhatsAppAgent.control(args)
 
@@ -148,6 +149,8 @@ object ActionExecutor {
             }
             "web_search" -> com.Lia.assistant.voice.WebSearchService.search(context, args)
             "get_current_time" -> CommonToolHandlers.getCurrentTime()
+            "tell_unique_story" -> CommonToolHandlers.tellUniqueStory(context, args)
+            "joya_pattern_lock" -> CommonToolHandlers.joyaPatternLock(context, args)
             "set_voice_alarm" -> CommonToolHandlers.setVoiceAlarm(context, args)
             "cancel_voice_alarm" -> CommonToolHandlers.cancelVoiceAlarm(context)
             "get_frequent_callers" -> CommonToolHandlers.getFrequentCallers(context)
@@ -484,11 +487,19 @@ object ActionExecutor {
                 } else {
                     false
                 }
+                if (accepted) {
+                    runCatching {
+                        val audioMgr = context.getSystemService(android.media.AudioManager::class.java)
+                        audioMgr?.isSpeakerphoneOn = true
+                    }
+                }
                 JSONObject()
-                    .put("result", if (accepted) "call_answered_no_uplink_audio" else "in_call_audio_restricted_by_android")
+                    .put("result", if (accepted) "call_answered_speaker_attempted_no_uplink_audio" else "in_call_audio_restricted_by_android")
                     .put("call_answered", accepted)
+                    .put("has_answer_permission", hasAnswerPerm)
                     .put("announcement", announcement)
-                    .put("greeting_script", "नमस्ते, मैं जितेंद्र जी का असिस्टेंट हूँ। बताइए, क्या बात है?")
+                    .put("greeting_script", "नमस्ते, मैं जितेंद्र की असिस्टेंट हूँ। वे अभी बात नहीं कर सकते — बताइए, क्या काम था?")
+                    .put("honesty_note_hindi", if (accepted) "जान, मैंने कॉल उठा ली है और स्पीकर चालू करने की कोशिश की है। Android सामान्य ऐप को कॉल की आवाज़ के अंदर बोलने की अनुमति नहीं देता (सिर्फ़ Default Dialer InCallService में ही संभव है)।" else "जान, कॉल उठाने के लिए Settings में Call Permissions (Answer Phone Calls) चालू कर दो।")
                     .put("note", "Android does not allow normal apps to inject AI voice audio directly inside a live cellular phone call without default-dialer InCallService.")
                     .put("action_block", actionBlock)
             }
@@ -693,10 +704,15 @@ object ActionExecutor {
         val action = args.optString("action").trim().lowercase()
         val confirmed = args.optBoolean("confirmed", false)
         val svc = NovaAccessibilityService.instance
-            ?: return JSONObject()
+        if (svc == null) {
+            if (action == "share_to_story") {
+                return handlePostInstagramStory(context, args)
+            }
+            return JSONObject()
                 .put("result", "accessibility_not_enabled")
                 .put("action", action)
                 .put("note", "Enable Accessibility Service once so Joya can read and tap buttons safely.")
+        }
 
         return when (action) {
             "next_reel", "prev_reel" -> {
@@ -739,25 +755,52 @@ object ActionExecutor {
             }
 
             "share_to_story" -> {
-                if (!confirmed) {
-                    com.Lia.assistant.voice.ZoyaGlowController.triggerAlert("confirmation_pending", "Confirm Story", holdMs = 4_000L)
-                    return JSONObject()
-                        .put("result", "confirmation_required")
-                        .put("action", "share_to_story")
-                        .put("note", "Stories are public. Ask Jitendra for explicit YES, then call again with confirmed=true.")
+                val musicQuery = args.optString("music_query").ifBlank { args.optString("song") }.trim()
+                val mentionHandle = args.optString("mention_handle").ifBlank { args.optString("mention") }.trim()
+                val mediaUri = args.optString("media_uri").trim()
+                val autoPost = args.optBoolean("auto_post", true)
+
+                if (mediaUri.isNotEmpty() || com.Lia.assistant.core.SelectedStoryMediaStore.selectedUri.value != null) {
+                    return handlePostInstagramStory(
+                        context,
+                        JSONObject()
+                            .put("media_uri", mediaUri)
+                            .put("music_query", musicQuery)
+                            .put("mention_handle", mentionHandle)
+                            .put("auto_post", autoPost)
+                    )
                 }
+
+                // Fallback: user is already on a Reel/Post in Instagram and wants it shared to Story right away
                 val shareSpec = com.Lia.assistant.core.InstagramSelectors.loadShare(context)
                 val shareNode = svc.findNodeBySelector(shareSpec)
-                    ?: return JSONObject().put("result", "share_button_not_found").put("verified", false)
+                    ?: return handlePostInstagramStory(
+                        context,
+                        JSONObject()
+                            .put("music_query", musicQuery)
+                            .put("mention_handle", mentionHandle)
+                            .put("auto_post", autoPost)
+                    )
                 svc.clickNodeOrParent(shareNode)
                 delay(650L)
                 val storySpec = com.Lia.assistant.core.InstagramSelectors.loadAddToStory(context)
                 val storyNode = svc.findNodeBySelector(storySpec)
                     ?: return JSONObject().put("result", "add_to_story_button_not_found").put("verified", false)
                 val tapped = svc.clickNodeOrParent(storyNode)
-                JSONObject()
-                    .put("result", if (tapped) "story_editor_opened" else "tap_failed")
-                    .put("task_format", "कार्य: स्टोरी में जोड़ें | ऐप: Instagram | टेक्स्ट: रिव्यू के लिए तैयार")
+                if (!tapped) {
+                    return JSONObject().put("result", "tap_failed").put("verified", false)
+                }
+                val autoRes = com.Lia.assistant.agent.social.InstagramStoryAutomator.applyStickersAndMaybePost(
+                    context = context,
+                    svc = svc,
+                    musicQuery = musicQuery,
+                    mentionHandle = mentionHandle,
+                    autoPost = autoPost
+                )
+                val posted = autoRes.optBoolean("story_posted", false)
+                autoRes
+                    .put("result", if (posted) "story_posted" else "story_editor_opened")
+                    .put("task_format", "कार्य: स्टोरी में जोड़ें | ऐप: Instagram | टेक्स्ट: ${if (posted) "पोस्ट हो गई" else "तैयार है"}")
             }
 
             "install_app" -> {
@@ -786,5 +829,17 @@ object ActionExecutor {
 
             else -> JSONObject().put("result", "unknown_instagram_action").put("action", action)
         }
+    }
+
+    private suspend fun handlePostInstagramStory(context: Context, args: JSONObject): JSONObject {
+        val storyArgs = JSONObject()
+            .put("platform", "INSTAGRAM")
+            .put("action", "CREATE_STORY")
+            .put("mode", "PUBLISH")
+            .put("media_uri", args.optString("media_uri").trim())
+            .put("music_query", args.optString("music_query").ifBlank { args.optString("song") }.trim())
+            .put("mention_handle", args.optString("mention_handle").ifBlank { args.optString("mention") }.trim())
+            .put("auto_post", args.optBoolean("auto_post", true))
+        return SocialAgentController.startTask(context, storyArgs)
     }
 }

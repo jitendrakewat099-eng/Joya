@@ -14,6 +14,7 @@ import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import com.Lia.assistant.MainActivity
 import com.Lia.assistant.R
+import com.Lia.assistant.action.IncomingCallAnnouncer
 import com.Lia.assistant.data.AssistantBrand
 import com.Lia.assistant.data.NovaPreferences
 import com.Lia.assistant.ui.fx.OverlayEdgeGlowController
@@ -77,7 +78,7 @@ class VoiceForegroundService : Service() {
             val intent = Intent(context, VoiceForegroundService::class.java).apply {
                 action = ACTION_STOP
             }
-            context.startService(intent)
+            runCatching { context.startService(intent) }
         }
     }
 
@@ -112,6 +113,16 @@ class VoiceForegroundService : Service() {
                 VoiceSessionManager.stop()
                 OverlayEdgeGlowController.hide()
                 _mode.value = VoiceServiceMode.STANDBY
+                IncomingCallAnnouncer.start(applicationContext) { callerLabel ->
+                    if (QuietModeController.isSilencedNow()) return@start
+                    val spoken = ZoyaCallHelper.formatAnnouncement(
+                        template = "जान, {caller_name} का फ़ोन आ रहा है।",
+                        callerDisplayName = callerLabel,
+                        phoneE164 = null
+                    )
+                    ZoyaGlowController.triggerAlert("call_alert", callerLabel.take(20), holdMs = 8_000L, playChime = true)
+                    LocalTtsFallback.speak(applicationContext, spoken)
+                }
                 WakeWordStandbyManager.start(applicationContext) { trailingCommand ->
                     // Mic is already released by WakeWordStandbyManager before invoking this callback.
                     start(applicationContext, fromWakeWord = true, wakeCommand = trailingCommand)
@@ -140,6 +151,7 @@ class VoiceForegroundService : Service() {
         wakeLockRenewJob?.cancel()
         wakeLockRenewJob = null
         WakeWordStandbyManager.stop()
+        IncomingCallAnnouncer.stop(applicationContext)
         releaseWakeLock()
         OverlayEdgeGlowController.hide()
         _mode.value = VoiceServiceMode.STOPPED
@@ -150,6 +162,7 @@ class VoiceForegroundService : Service() {
         wakeLockRenewJob?.cancel()
         wakeLockRenewJob = null
         WakeWordStandbyManager.stop()
+        IncomingCallAnnouncer.stop(applicationContext)
         VoiceSessionManager.stop()
         OverlayEdgeGlowController.hide()
         releaseWakeLock()
@@ -160,11 +173,18 @@ class VoiceForegroundService : Service() {
 
     private fun promoteForeground(notification: Notification, includeCamera: Boolean) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            var serviceType = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-            if (includeCamera && LiveCameraController.hasPermission(this)) {
-                serviceType = serviceType or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
+            val micType = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            val desiredType = if (includeCamera && LiveCameraController.hasPermission(this)) {
+                micType or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
+            } else {
+                micType
             }
-            startForeground(NOTIFICATION_ID, notification, serviceType)
+            val started = runCatching {
+                startForeground(NOTIFICATION_ID, notification, desiredType)
+            }.isSuccess
+            if (!started && desiredType != micType) {
+                runCatching { startForeground(NOTIFICATION_ID, notification, micType) }
+            }
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
@@ -186,7 +206,6 @@ class VoiceForegroundService : Service() {
             val pm = getSystemService(PowerManager::class.java) ?: return
             val existing = wakeLock
             if (existing != null) {
-                if (existing.isHeld) existing.release()
                 existing.acquire(WAKE_LOCK_LEASE_MS)
                 return
             }

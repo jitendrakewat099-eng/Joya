@@ -967,4 +967,54 @@ object ZoyaToolDeclarations {
                 )
                 .put("required", JSONArray().put("mode"))
         )
+
+    fun tellUniqueStory(): JSONObject = JSONObject()
+        .put("name", "tell_unique_story")
+        .put(
+            "description",
+            "Fetch a fresh, non-repeating Hindi story across sad, love, suspense, comedy, or motivation categories. Never repeat previous stories."
+        )
+        .put(
+            "parameters",
+            JSONObject()
+                .put("type", "OBJECT")
+                .put(
+                    "properties",
+                    JSONObject().put(
+                        "category",
+                        JSONObject()
+                            .put("type", "STRING")
+                            .put("description", "sad, love, suspense, comedy, motivation, or random")
+                    )
+                )
+        )
+
+    fun joyaPatternLock(): JSONObject = JSONObject()
+        .put("name", "joya_pattern_lock")
+        .put(
+            "description",
+            "Lock or voice-unlock Joya's internal 3x3 Pattern Lock, check its status, or open Android phone security settings for the OS lock screen."
+        )
+        .put(
+            "parameters",
+            JSONObject()
+                .put("type", "OBJECT")
+                .put(
+                    "properties",
+                    JSONObject()
+                        .put(
+                            "action",
+                            JSONObject()
+                                .put("type", "STRING")
+                                .put("description", "lock_now, unlock_voice, status, or open_phone_security")
+                        )
+                        .put(
+                            "phrase",
+                            JSONObject()
+                                .put("type", "STRING")
+                                .put("description", "Spoken unlock phrase when action=unlock_voice")
+                        )
+                )
+                .put("required", JSONArray().put("action"))
+        )
 }

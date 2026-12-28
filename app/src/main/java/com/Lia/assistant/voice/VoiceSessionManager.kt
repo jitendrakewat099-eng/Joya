@@ -59,7 +59,7 @@ object VoiceSessionManager {
     private const val RECONNECT_DELAY_MS = 250L
     private const val MAX_FAST_RECONNECT_ATTEMPTS = 8
     private const val PLAYBACK_SILENCE_WATCHDOG_MS = 300L
-    private const val VAD_THRESHOLD = 0.045f
+    private const val VAD_THRESHOLD = 0.022f
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val connectMutex = Mutex()
@@ -99,7 +99,7 @@ object VoiceSessionManager {
     private val _lastError = MutableStateFlow<String?>(null)
     val lastError: StateFlow<String?> = _lastError.asStateFlow()
 
-    private val _currentPersonality = MutableStateFlow(Personality.NORMAL)
+    private val _currentPersonality = MutableStateFlow(Personality.GF_MODE)
     val currentPersonality: StateFlow<Personality> = _currentPersonality.asStateFlow()
 
     private val _currentLanguage = MutableStateFlow(LanguagePreference.AUTO)
@@ -126,6 +126,7 @@ object VoiceSessionManager {
     private var playbackWatchdogJob: Job? = null
     private var quietTimerJob: Job? = null
     private var quietAckFallbackJob: Job? = null
+    private var messageAlertJob: Job? = null
     private var pickupDetector: PhonePickupDetector? = null
     private var audioFocusRequest: AudioFocusRequest? = null
     private var audioFocusListener: AudioManager.OnAudioFocusChangeListener? = null
@@ -142,6 +143,18 @@ object VoiceSessionManager {
 
     @Volatile
     private var everConnectedThisSession = false
+
+    @Volatile
+    private var activeLiveModelIndex = 0
+
+    @Volatile
+    private var rejectedModelsThisBurst = 0
+
+    @Volatile
+    private var sessionResumptionHandle: String? = null
+
+    @Volatile
+    private var currentAttemptUsedHandle = false
 
     @Volatile
     private var offlineNotifiedThisDrop = false
@@ -262,6 +275,9 @@ object VoiceSessionManager {
         FamilyGreetingController.reset()
         LiveCameraController.resetUserPreference()
         reconnectAttempts = 0
+        rejectedModelsThisBurst = 0
+        sessionResumptionHandle = null
+        currentAttemptUsedHandle = false
         everConnectedThisSession = false
         offlineNotifiedThisDrop = false
         lowBatteryWarnedThisSession = false
@@ -288,25 +304,44 @@ object VoiceSessionManager {
 
         syncPickupDetector(ctx)
         IncomingCallAnnouncer.start(ctx) { callerLabel ->
-            if (!_isActive.value || QuietModeController.isSilencedNow()) return@start
-            val ownerName = NovaPreferences.getString(
-                ctx,
-                NovaPreferences.Keys.USER_NAME,
-                IdentityResponder.DEFAULT_OWNER_NAME
-            ).ifBlank { IdentityResponder.DEFAULT_OWNER_NAME }
-            val ownerHindi = IdentityResponder.hindiDisplayName(ownerName, "Jitendra", "जितेंद्र")
+            if (QuietModeController.isSilencedNow()) return@start
             val announcement = ZoyaCallHelper.formatAnnouncement(
-                template = "$ownerHindi, {caller_name} का फ़ोन आ रहा है।",
+                template = "जान, {caller_name} का फ़ोन आ रहा है।",
                 callerDisplayName = callerLabel,
                 phoneE164 = null
             )
             ZoyaGlowController.triggerAlert("call_alert", callerLabel.take(20), holdMs = 8_000L, playChime = true)
-            liveClient?.sendClientTextTurn(
-                "Incoming call alert right now from: $callerLabel. Announce loudly and clearly in Hindi: " +
-                    "\"$announcement\" Ask if they want to take it. " +
-                    "If the caller later asks for money, bank details, OTP, or password, give nothing and warn immediately. " +
-                    "Note honestly if asked that you cannot inject voice directly inside a cellular phone call on Android."
-            )
+            val client = liveClient
+            if (_isActive.value && client != null && client.isConnected) {
+                client.sendClientTextTurn(
+                    "Incoming call alert right now from: $callerLabel. Announce loudly and clearly in sweet feminine Hindi: " +
+                        "\"$announcement उठा लूँ या काट दूँ?\" " +
+                        "If the caller later asks for money, bank details, OTP, or password, give nothing and warn immediately. " +
+                        "Note honestly if asked that Android does not let normal apps inject AI voice directly inside a cellular phone call."
+                )
+            } else {
+                LocalTtsFallback.speak(ctx, "$announcement उठा लूँ या काट दूँ?")
+            }
+        }
+
+        messageAlertJob?.cancel()
+        messageAlertJob = scope.launch {
+            IncomingMessageEventBus.alerts.collect { alert ->
+                if (!_isActive.value || QuietModeController.isSilencedNow()) return@collect
+                val ownerRaw = NovaPreferences.getString(
+                    ctx,
+                    NovaPreferences.Keys.USER_NAME,
+                    IdentityResponder.DEFAULT_OWNER_NAME
+                ).ifBlank { IdentityResponder.DEFAULT_OWNER_NAME }
+                val ownerHindi = IdentityResponder.hindiDisplayName(ownerRaw, "Jitendra", "जितेंद्र")
+                val livePrompt = IncomingMessageEventBus.formatLivePrompt(ownerHindi, alert)
+                val client = liveClient
+                if (client != null && client.isConnected) {
+                    client.sendClientTextTurn(livePrompt)
+                } else {
+                    LocalTtsFallback.speak(ctx, IncomingMessageEventBus.formatSpokenAnnouncement(ownerHindi, alert))
+                }
+            }
         }
 
         InstalledAppLabelCache.prewarm(ctx)
@@ -363,7 +398,11 @@ object VoiceSessionManager {
                 EchoGuard.notifyPlaybackStopped()
             }
 
-            liveClient?.disconnect()
+            if (isResuming) {
+                liveClient?.forceClose()
+            } else {
+                liveClient?.disconnect()
+            }
             liveClient = null
 
             val personality = PersonalityRepository.getPersonality(ctx)
@@ -483,12 +522,23 @@ object VoiceSessionManager {
             val apiKeyRaw = ApiKeyStore.getKey(ctx)
             val apiKey = com.Lia.assistant.data.ApiBudgetManager.selectHealthyKeys(apiKeyRaw).firstOrNull()
                 ?: apiKeyRaw
+            val chosenModel = GeminiLiveClient.LIVE_MODEL_CHAIN[
+                activeLiveModelIndex.coerceIn(0, GeminiLiveClient.LIVE_MODEL_CHAIN.lastIndex)
+            ]
+            val handleToUse = if (isResuming) sessionResumptionHandle else null
+            currentAttemptUsedHandle = !handleToUse.isNullOrBlank()
             val client = GeminiLiveClient(
                 apiKey = apiKey,
-                listener = createListener(ctx, epoch, assistantName)
+                listener = createListener(ctx, epoch, assistantName),
+                model = chosenModel
             )
             liveClient = client
-            client.connect(systemInstruction = prompt, voiceName = voiceName, lowBandwidth = lowBw)
+            client.connect(
+                systemInstruction = prompt,
+                voiceName = voiceName,
+                lowBandwidth = lowBw,
+                resumptionHandle = handleToUse
+            )
         }
     }
 
@@ -505,6 +555,8 @@ object VoiceSessionManager {
             quietDotJob?.cancel()
             quietDotJob = null
             reconnectAttempts = 0
+            rejectedModelsThisBurst = 0
+            currentAttemptUsedHandle = false
             if (lastDisconnectStartMs > 0L) {
                 val recoveryMs = (System.currentTimeMillis() - lastDisconnectStartMs).coerceAtLeast(0L)
                 ConnectionLogStore.record(ctx, lastKnownNetworkType, recoveryMs, lastDisconnectReason)
@@ -548,7 +600,7 @@ object VoiceSessionManager {
                 pendingWakeGreeting = false
                 lastLiveActivityMs = System.currentTimeMillis()
                 liveClient?.sendClientTextTurn(
-                    "User just called you by wake word to start a live chat. Greet warmly and briefly right now: \"जी बताइए, मैं तैयार हूँ! आज क्या काम करना है?\""
+                    "User just called you by wake word to start a live chat. Greet warmly and briefly in sweet feminine Hindi right now: \"हाँ जान, बोलो मैं सुन रही हूँ! आज क्या काम करना है?\""
                 )
             }
             startLiveCameraIfAllowed(ctx)
@@ -1096,6 +1148,33 @@ object VoiceSessionManager {
             liveClient?.forceClose()
             scheduleReconnect(ctx, immediate = true)
         }
+
+        override fun onSessionResumptionHandle(handle: String) {
+            if (!isCurrent()) return
+            sessionResumptionHandle = handle.trim().takeIf { it.isNotEmpty() }
+        }
+
+        override fun onSetupRejected(code: Int, reason: String) {
+            if (!isCurrent()) return
+            preserveUnansweredTurn()
+            if (currentAttemptUsedHandle) {
+                // Stale resumption token — drop it and retry the same model fresh immediately.
+                sessionResumptionHandle = null
+                currentAttemptUsedHandle = false
+                scheduleReconnect(ctx, immediate = true)
+                return
+            }
+            rejectedModelsThisBurst++
+            activeLiveModelIndex = (activeLiveModelIndex + 1) % GeminiLiveClient.LIVE_MODEL_CHAIN.size
+            if (rejectedModelsThisBurst < GeminiLiveClient.LIVE_MODEL_CHAIN.size) {
+                // Try the next live model immediately without stalling the user.
+                scheduleReconnect(ctx, immediate = true)
+            } else {
+                rejectedModelsThisBurst = 0
+                _lastError.value = reason
+                scheduleReconnect(ctx, immediate = false)
+            }
+        }
     }
 
     private fun preserveUnansweredTurn() {
@@ -1596,12 +1675,16 @@ object VoiceSessionManager {
         quietTimerJob = null
         quietAckFallbackJob?.cancel()
         quietAckFallbackJob = null
+        messageAlertJob?.cancel()
+        messageAlertJob = null
         QuietModeController.reset()
         FamilyGreetingController.reset()
         pickupDetector?.stop()
         pickupDetector = null
         appContext?.let {
-            IncomingCallAnnouncer.stop(it)
+            if (VoiceForegroundService.mode.value != VoiceServiceMode.STANDBY) {
+                IncomingCallAnnouncer.stop(it)
+            }
             unregisterAudioFocus(it)
             unregisterNetworkCallback(it)
         }
@@ -1629,6 +1712,9 @@ object VoiceSessionManager {
         _showQuietConnectingDot.value = false
         _powerSaveActive.value = false
         everConnectedThisSession = false
+        sessionResumptionHandle = null
+        currentAttemptUsedHandle = false
+        rejectedModelsThisBurst = 0
         offlineNotifiedThisDrop = false
         thermalThrottled = false
         audioFocusLostByOtherApp = false

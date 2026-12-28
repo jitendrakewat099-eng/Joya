@@ -120,7 +120,7 @@ class VoiceAndBrainTest {
             PersonalityRepository.resolvePersonality("TEACHER", "FUNNY")
         )
         assertEquals(
-            Personality.NORMAL,
+            Personality.GF_MODE,
             PersonalityRepository.resolvePersonality("", "INVALID")
         )
         assertEquals(
@@ -273,7 +273,7 @@ class VoiceAndBrainTest {
 
     @Test
     fun promptBuilders_includeJoyaWarmToneDirectiveAndRules() {
-        val exactDirective = "तुम जोया हो, जितेंद्र की अपनी असिस्टेंट। हिंदी में अपनेपन से, करीबी दोस्त की तरह, छोटे जवाब दो।"
+        val exactDirective = "तुम जोया हो, जितेंद्र की प्यारी, केयरिंग गर्लफ्रेंड-स्टाइल AI साथी।"
 
         val voicePrompt = PersonalityPromptBuilder.build(
             personality = Personality.FRIENDLY,
@@ -592,7 +592,7 @@ class VoiceAndBrainTest {
             assistantName = "Zoya",
             userName = "Jitendra"
         )
-        assertTrue(zoyaPrompt.contains("तुम जोया हो, जितेंद्र की अपनी असिस्टेंट।"))
+        assertTrue(zoyaPrompt.contains("तुम जोया हो, जितेंद्र की प्यारी, केयरिंग गर्लफ्रेंड-स्टाइल AI साथी।"))
         assertTrue(zoyaPrompt.contains("हाँ, बोलिए क्या काम है? क्या-क्या करना चाहते हैं?"))
         assertTrue(zoyaPrompt.contains("set_app_lock_policy"))
         assertTrue(zoyaPrompt.contains("send_whatsapp_message"))
@@ -719,7 +719,8 @@ class VoiceAndBrainTest {
         )
         assertTrue(prompt.contains("Full object & topic breakdown"))
         assertTrue(prompt.contains("Key Parts & Specs"))
-        assertTrue(prompt.contains("Unlimited prompt engine"))
+        assertTrue(prompt.contains("Prompt engine (सिर्फ़ जब माँगा जाए)"))
+        assertTrue(prompt.contains("NEVER generate prompts, websites, or extra drafts"))
         assertTrue(prompt.contains("ये प्रॉम्प्ट बनाओ"))
         assertTrue(prompt.contains("web_search"))
     }

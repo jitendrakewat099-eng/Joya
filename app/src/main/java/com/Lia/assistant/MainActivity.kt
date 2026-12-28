@@ -15,9 +15,13 @@ import androidx.compose.ui.Modifier
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import com.Lia.assistant.core.JoyaPatternLockStore
 import com.Lia.assistant.data.NovaAppState
+import com.Lia.assistant.data.NovaPreferences
 import com.Lia.assistant.forge.ForgeController
 import com.Lia.assistant.license.AccessKeyManager
+import com.Lia.assistant.ui.components.Joya3DAmbientGlowOverlay
+import com.Lia.assistant.ui.components.PatternLockGateOverlay
 import com.Lia.assistant.ui.navigation.NovaApp
 import com.Lia.assistant.ui.screens.splash.LiaSplash3D
 import com.Lia.assistant.ui.screens.splash.SplashSession
@@ -32,11 +36,18 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         handleForgeIntent(intent)
+        JoyaPatternLockStore.init(applicationContext)
         AccessKeyManager.refreshInfo(applicationContext)
 
         setContent {
             val appState = remember { NovaAppState(applicationContext) }
             var showSplash by remember { mutableStateOf(!SplashSession.played) }
+            val isJoyaLocked by JoyaPatternLockStore.isLocked.collectAsStateWithLifecycle()
+            var lighting3dEnabled by remember {
+                val saved = NovaPreferences.getBoolean(applicationContext, NovaPreferences.Keys.LIGHTING_3D_ENABLED, true)
+                com.Lia.assistant.ui.components.Joya3DLightingController.setEnabled(saved)
+                mutableStateOf(saved)
+            }
 
             NovaTheme(
                 mode = appState.themeMode,
@@ -45,6 +56,15 @@ class MainActivity : ComponentActivity() {
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {
                     NovaApp(appState = appState)
+
+                    Joya3DAmbientGlowOverlay(
+                        enabled = lighting3dEnabled,
+                        reducedMotion = appState.reducedMotion
+                    )
+
+                    if (isJoyaLocked && !showSplash) {
+                        PatternLockGateOverlay(assistantName = appState.assistantName)
+                    }
 
                     if (showSplash) {
                         LiaSplash3D(

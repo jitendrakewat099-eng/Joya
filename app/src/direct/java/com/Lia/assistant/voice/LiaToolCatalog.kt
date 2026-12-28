@@ -73,16 +73,31 @@ object LiaToolCatalog {
         put(
             functionDecl(
                 name = "execute_social_media_task",
-                description = "Prepare or publish an Instagram or Facebook post, reel, or story. PUBLISH mode always pauses for user confirmation before the irreversible tap.",
+                description = "Prepare or publish an Instagram or Facebook post, reel, or story. For CREATE_STORY on Instagram, runs immediately when the user orders it (opens photo picker if no photo is selected yet, adds optional music_query and mention_handle, and posts directly when auto_post='true').",
                 params = mapOf(
                     "platform" to "INSTAGRAM or FACEBOOK",
                     "action" to "CREATE_POST, CREATE_REEL, CREATE_STORY, or TEXT_POST",
-                    "media_uri" to "content:// URI shared to Joya",
+                    "media_uri" to "content:// URI selected/shared to Joya",
                     "caption" to "Post caption text",
+                    "music_query" to "Optional song name to add to the Story",
+                    "mention_handle" to "Optional @handle to mention on the Story (exact spelling)",
+                    "auto_post" to "true to tap Your Story directly without asking again",
                     "mode" to "DRAFT or PUBLISH",
                     "target_account" to "Optional target handle"
                 ),
                 required = listOf("platform", "action", "mode")
+            )
+        )
+        put(
+            functionDecl(
+                name = "post_instagram_story",
+                description = "Post an Instagram Story immediately when the user says 'स्टोरी लगाओ' / 'फोटो सेलेक्ट करके स्टोरी लगा दो' / 'इसी गाने पर लगा दो' / 'मेंशन कर दो'. If no photo is selected yet, opens the zero-permission Photo Picker sheet automatically. Never ask for extra confirmation when the user explicitly ordered a Story.",
+                params = mapOf(
+                    "media_uri" to "Optional content:// URI of the selected photo",
+                    "music_query" to "Optional exact song name requested by the user",
+                    "mention_handle" to "Optional exact @username to mention on the Story",
+                    "auto_post" to "true (default) to add stickers and tap Your Story immediately"
+                )
             )
         )
         put(
@@ -130,7 +145,7 @@ object LiaToolCatalog {
         put(
             functionDecl(
                 name = "send_prompt_to_chat",
-                description = "Generate any requested prompt and send it directly into the Chat screen so the user can view and copy it.",
+                description = "ONLY call when the user EXPLICITLY asks to write/generate a reusable AI prompt. NEVER call for normal chat, stories, captions, or phone actions.",
                 params = mapOf(
                     "title" to "Short descriptive title for the prompt",
                     "prompt_text" to "The complete ready-to-use prompt text in the requested language"
@@ -285,13 +300,19 @@ object LiaToolCatalog {
         put(
             functionDecl(
                 name = "instagram_action",
-                description = "Control Instagram using configured button selectors (no random coordinates). like_reel and next_reel run directly with verification; share_to_story and install_app require confirmed=true after explicit user YES.",
+                description = "Control Instagram using configured button selectors (no random coordinates). like_reel, next_reel, prev_reel, and share_to_story run directly when ordered; install_app still requires confirmed=true after explicit user YES.",
                 params = mapOf(
                     "action" to "like_reel, next_reel, prev_reel, share_to_story, or install_app",
-                    "confirmed" to "true ONLY after explicit user YES for story/install"
+                    "media_uri" to "Optional content:// URI for share_to_story",
+                    "music_query" to "Optional song name for share_to_story",
+                    "mention_handle" to "Optional exact @handle to mention on the story",
+                    "auto_post" to "true (default) to post story directly without re-asking",
+                    "confirmed" to "true ONLY after explicit user YES for install_app"
                 ),
                 required = listOf("action")
             )
         )
+        put(ZoyaToolDeclarations.tellUniqueStory())
+        put(ZoyaToolDeclarations.joyaPatternLock())
     }
 }

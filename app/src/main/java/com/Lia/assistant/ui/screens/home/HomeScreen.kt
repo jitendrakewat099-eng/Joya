@@ -44,13 +44,16 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.Create
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.NetworkCell
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -90,8 +93,13 @@ import com.Lia.assistant.data.AssistantBrand
 import com.Lia.assistant.data.NovaAppState
 import com.Lia.assistant.data.NovaOrbState
 import com.Lia.assistant.license.AccessKeyBanner
+import com.Lia.assistant.core.SelectedStoryMediaStore
+import com.Lia.assistant.ui.components.JoyaHubTab
+import com.Lia.assistant.ui.components.JoyaPowerHubSheet
 import com.Lia.assistant.ui.components.SoftRaisedCard
 import com.Lia.assistant.ui.components.SoftScreenHeader
+import com.Lia.assistant.ui.components.StoryComposerSheet
+import com.Lia.assistant.ui.components.launchStoryWithFeedback
 import com.Lia.assistant.ui.components.rememberWakeStandbyToggle
 import com.Lia.assistant.ui.theme.LocalBottomBarInset
 import com.Lia.assistant.ui.theme.LocalNovaColors
@@ -170,6 +178,20 @@ fun HomeScreen(
     var signalBars by remember { mutableIntStateOf(NetworkResilience.signalBars(context)) }
     var batteryPct by remember { mutableIntStateOf(readBatteryPercent(context)) }
     var quickInput by remember { mutableStateOf("") }
+    var showStorySheet by remember { mutableStateOf(false) }
+    var storyDraftSong by remember { mutableStateOf("") }
+    var storyDraftMention by remember { mutableStateOf("") }
+    var showPowerHub by remember { mutableStateOf(false) }
+    var powerHubTab by remember { mutableStateOf(JoyaHubTab.STORIES) }
+    val selectedStoryUri by SelectedStoryMediaStore.selectedUri.collectAsStateWithLifecycle()
+
+    LaunchedEffect(Unit) {
+        SelectedStoryMediaStore.pickerRequests.collect { req ->
+            storyDraftSong = req.musicQuery
+            storyDraftMention = req.mentionHandle
+            showStorySheet = true
+        }
+    }
 
     LaunchedEffect(context) {
         while (true) {
@@ -361,12 +383,12 @@ fun HomeScreen(
 
         Spacer(Modifier.height(8.dp))
 
-        // 3 Raised Quick-Action Pills: Gaane / Padhai / Journal
+        // 4 Raised Quick-Action Pills: Gaane / Story / Padhai / Journal
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = NovaSpacing.md),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             QuickPillButton(
                 label = "Gaane",
@@ -374,6 +396,17 @@ fun HomeScreen(
                 modifier = Modifier.weight(1f),
                 testTag = "home_pill_gaane",
                 onClick = { onOpenChat("Mood ke hisaab se achhe Hindi gaane suggest karo") }
+            )
+            QuickPillButton(
+                label = "Story",
+                icon = Icons.Filled.PhotoCamera,
+                modifier = Modifier.weight(1f),
+                testTag = "home_pill_story",
+                onClick = {
+                    storyDraftSong = SelectedStoryMediaStore.selectedSong.value
+                    storyDraftMention = SelectedStoryMediaStore.selectedMention.value
+                    showStorySheet = true
+                }
             )
             QuickPillButton(
                 label = "Padhai",
@@ -388,6 +421,47 @@ fun HomeScreen(
                 modifier = Modifier.weight(1f),
                 testTag = "home_pill_journal",
                 onClick = onOpenWrite
+            )
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        // 3D Power Row: Pattern Lock / Fresh Stories / 3D Hub
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = NovaSpacing.md),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            QuickPillButton(
+                label = "Pattern",
+                icon = Icons.Filled.Lock,
+                modifier = Modifier.weight(1f),
+                testTag = "home_pill_pattern",
+                onClick = {
+                    powerHubTab = JoyaHubTab.PATTERN
+                    showPowerHub = true
+                }
+            )
+            QuickPillButton(
+                label = "Kahani",
+                icon = Icons.Filled.MenuBook,
+                modifier = Modifier.weight(1f),
+                testTag = "home_pill_kahani",
+                onClick = {
+                    powerHubTab = JoyaHubTab.STORIES
+                    showPowerHub = true
+                }
+            )
+            QuickPillButton(
+                label = "3D Hub",
+                icon = Icons.Filled.AutoAwesome,
+                modifier = Modifier.weight(1f),
+                testTag = "home_pill_3d_hub",
+                onClick = {
+                    powerHubTab = JoyaHubTab.CONTROLS
+                    showPowerHub = true
+                }
             )
         }
 
@@ -528,6 +602,27 @@ fun HomeScreen(
             }
         }
     }
+
+    if (showStorySheet) {
+        StoryComposerSheet(
+            initialUri = selectedStoryUri,
+            initialSong = storyDraftSong,
+            initialMention = storyDraftMention,
+            onDismiss = { showStorySheet = false },
+            onLaunchStory = { uri, song, mention ->
+                launchStoryWithFeedback(context, uri, song, mention)
+            }
+        )
+    }
+
+    if (showPowerHub) {
+        JoyaPowerHubSheet(
+            appState = appState,
+            initialTab = powerHubTab,
+            onDismiss = { showPowerHub = false },
+            onLightingChanged = { }
+        )
+    }
 }
 
 @Composable
@@ -542,7 +637,7 @@ private fun QuickPillButton(
     SoftRaisedCard(
         shape = RoundedCornerShape(22.dp),
         elevation = 8.dp,
-        padding = PaddingValues(horizontal = 10.dp, vertical = 12.dp),
+        padding = PaddingValues(horizontal = 8.dp, vertical = 12.dp),
         onClick = onClick,
         modifier = modifier.testTag(testTag)
     ) {
@@ -555,14 +650,14 @@ private fun QuickPillButton(
                 imageVector = icon,
                 contentDescription = null,
                 tint = colors.accent,
-                modifier = Modifier.size(16.dp)
+                modifier = Modifier.size(15.dp)
             )
-            Spacer(Modifier.width(6.dp))
+            Spacer(Modifier.width(4.dp))
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge.copy(
                     fontWeight = FontWeight.Bold,
-                    fontSize = 13.sp
+                    fontSize = 12.sp
                 ),
                 color = colors.textPrimary,
                 maxLines = 1,

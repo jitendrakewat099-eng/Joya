@@ -13,10 +13,16 @@ import java.util.concurrent.TimeUnit
 
 class GeminiLiveClient(
     private val apiKey: String,
-    private val listener: Listener
+    private val listener: Listener,
+    val model: String = MODEL
 ) {
     companion object {
-        const val MODEL = "models/gemini-3.1-flash-live-preview"
+        const val MODEL = "models/gemini-live-1"
+        val LIVE_MODEL_CHAIN: List<String> = listOf(
+            "models/gemini-live-1",
+            "models/gemini-4-live",
+            "models/gemini-2.5-flash-native-audio-preview-12-2025"
+        )
         private const val WS_BASE =
             "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
         const val AUDIO_MIME_TYPE = "audio/pcm;rate=16000"
@@ -48,6 +54,10 @@ class GeminiLiveClient(
         fun onError(message: String)
         fun onClosed()
         fun onGoAway() {}
+        fun onSessionResumptionHandle(handle: String) {}
+        fun onSetupRejected(code: Int, reason: String) {
+            onError(reason)
+        }
     }
 
     private val deduplicator = ToolCallDeduplicator()
@@ -59,6 +69,9 @@ class GeminiLiveClient(
     private var closedByClient = false
 
     @Volatile
+    private var setupSucceeded = false
+
+    @Volatile
     var isConnected: Boolean = false
         private set
 
@@ -66,13 +79,19 @@ class GeminiLiveClient(
     var lastInboundMs: Long = 0L
         private set
 
-    fun connect(systemInstruction: String, voiceName: String = "Leda", lowBandwidth: Boolean = false) {
+    fun connect(
+        systemInstruction: String,
+        voiceName: String = "Leda",
+        lowBandwidth: Boolean = false,
+        resumptionHandle: String? = null
+    ) {
         val cleanKey = apiKey.trim()
         if (cleanKey.isEmpty()) {
             listener.onError("Gemini API key is missing. Add it in Settings.")
             return
         }
         closedByClient = false
+        setupSucceeded = false
         deduplicator.clear()
 
         val request = Request.Builder()
@@ -83,7 +102,7 @@ class GeminiLiveClient(
         webSocket = chosenClient.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 lastInboundMs = System.currentTimeMillis()
-                val setupPayload = buildSetupPayload(systemInstruction, voiceName)
+                val setupPayload = buildSetupPayload(systemInstruction, voiceName, resumptionHandle)
                 webSocket.send(setupPayload.toString())
             }
 
@@ -98,6 +117,7 @@ class GeminiLiveClient(
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 isConnected = false
                 if (!closedByClient) {
+                    val code = response?.code ?: 0
                     val codeInfo = response?.code?.let { " (HTTP $it)" }.orEmpty()
                     val reason = when (response?.code) {
                         401, 403 -> "Authentication failed$codeInfo. Check your Gemini API key."
@@ -105,14 +125,30 @@ class GeminiLiveClient(
                         429 -> "Rate limit reached$codeInfo. Try again shortly."
                         else -> "Connection interrupted$codeInfo."
                     }
-                    listener.onError(reason)
+                    if (!setupSucceeded && code == 404) {
+                        listener.onSetupRejected(code, reason)
+                    } else {
+                        listener.onError(reason)
+                    }
                 }
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 isConnected = false
                 if (!closedByClient) {
-                    listener.onClosed()
+                    val lower = reason.lowercase()
+                    val rejectedBeforeSetup = !setupSucceeded && (
+                        code == 1003 || code == 1007 || code == 1008 ||
+                            lower.contains("not found") ||
+                            lower.contains("unsupported") ||
+                            lower.contains("invalid") ||
+                            lower.contains("handle")
+                        )
+                    if (rejectedBeforeSetup) {
+                        listener.onSetupRejected(code, reason.ifBlank { "Live setup rejected ($code)." })
+                    } else {
+                        listener.onClosed()
+                    }
                 }
             }
         })
@@ -196,10 +232,20 @@ class GeminiLiveClient(
         runCatching { ws?.cancel() }
     }
 
-    private fun buildSetupPayload(systemInstruction: String, voiceName: String): JSONObject {
+    internal fun buildSetupPayload(
+        systemInstruction: String,
+        voiceName: String,
+        resumptionHandle: String? = null
+    ): JSONObject {
         val declarations = LiaToolCatalog.declarations()
+        val sessionResumption = JSONObject().apply {
+            val cleanHandle = resumptionHandle?.trim().orEmpty()
+            if (cleanHandle.isNotEmpty()) {
+                put("handle", cleanHandle)
+            }
+        }
         val setup = JSONObject()
-            .put("model", MODEL)
+            .put("model", model)
             .put(
                 "generationConfig",
                 JSONObject()
@@ -224,6 +270,10 @@ class GeminiLiveClient(
             )
             .put("inputAudioTranscription", JSONObject())
             .put("outputAudioTranscription", JSONObject())
+            // Prevents 15-min audio / 2-min video token cutoff so live chat runs continuously.
+            .put("contextWindowCompression", JSONObject().put("slidingWindow", JSONObject()))
+            // Keeps conversation state across WebSocket refreshes (never sets transparent=true).
+            .put("sessionResumption", sessionResumption)
 
         if (declarations.length() > 0) {
             setup.put(
@@ -238,13 +288,25 @@ class GeminiLiveClient(
         lastInboundMs = System.currentTimeMillis()
         val root = runCatching { JSONObject(raw) }.getOrNull() ?: return
 
-        if (root.has("sessionResumptionUpdate")) return
+        root.optJSONObject("sessionResumptionUpdate")?.let { update ->
+            val newHandle = update.optString("newHandle").trim()
+            val resumable = if (update.has("resumable")) {
+                update.optBoolean("resumable", false)
+            } else {
+                newHandle.isNotEmpty()
+            }
+            if (resumable && newHandle.isNotEmpty()) {
+                listener.onSessionResumptionHandle(newHandle)
+            }
+            return
+        }
         if (root.has("goAway")) {
             listener.onGoAway()
             return
         }
 
         if (root.has("setupComplete")) {
+            setupSucceeded = true
             isConnected = true
             listener.onSetupComplete()
         }

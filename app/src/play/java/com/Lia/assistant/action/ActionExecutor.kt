@@ -125,6 +125,8 @@ object ActionExecutor {
                 }
             "web_search" -> com.Lia.assistant.voice.WebSearchService.search(context, args)
             "get_current_time" -> CommonToolHandlers.getCurrentTime()
+            "tell_unique_story" -> CommonToolHandlers.tellUniqueStory(context, args)
+            "joya_pattern_lock" -> CommonToolHandlers.joyaPatternLock(context, args)
             "set_voice_alarm" -> CommonToolHandlers.setVoiceAlarm(context, args)
             "cancel_voice_alarm" -> CommonToolHandlers.cancelVoiceAlarm(context)
             "get_frequent_callers" -> CommonToolHandlers.getFrequentCallers(context)
@@ -223,6 +225,47 @@ object ActionExecutor {
                         steps = listOf("evaluate_policy", "log_audit_only_play_edition")
                     )
                 )
+            }
+
+            "post_instagram_story" -> {
+                val song = args.optString("music_query").ifBlank { args.optString("song") }.trim()
+                val mention = com.Lia.assistant.core.StoryShareHelper.normalizeMentionHandle(
+                    args.optString("mention_handle").ifBlank { args.optString("mention") }
+                )
+                val uriStr = args.optString("media_uri").trim()
+                val uri = uriStr.takeIf { it.startsWith("content://") }?.let { android.net.Uri.parse(it) }
+                    ?: com.Lia.assistant.core.SelectedStoryMediaStore.selectedUri.value
+                if (uri == null) {
+                    com.Lia.assistant.core.SelectedStoryMediaStore.requestPicker(
+                        musicQuery = song,
+                        mentionHandle = mention,
+                        autoPost = true
+                    )
+                    JSONObject()
+                        .put("result", "photo_picker_requested")
+                        .put("song", song)
+                        .put("mention", mention)
+                        .put("note", "Say briefly in Hindi: फोटो चुन लीजिए, मैं तुरंत Instagram Story खोल दूँगी।")
+                } else {
+                    when (val res = com.Lia.assistant.core.StoryShareHelper.launchInstagramStory(
+                        context = context,
+                        mediaUri = uri,
+                        musicQuery = song,
+                        mentionHandle = mention
+                    )) {
+                        is com.Lia.assistant.core.StoryLaunchResult.Launched -> JSONObject()
+                            .put("result", "story_editor_opened")
+                            .put("launch_mode", res.mode)
+                            .put("music_requested", song)
+                            .put("mention_requested", mention)
+                            .put("note", "Instagram Story opened with selected photo. Google Play edition cannot auto-tap stickers or Share inside Instagram.")
+                        com.Lia.assistant.core.StoryLaunchResult.InstagramNotInstalled -> JSONObject()
+                            .put("result", "instagram_not_installed")
+                        is com.Lia.assistant.core.StoryLaunchResult.Failed -> JSONObject()
+                            .put("result", "launch_failed")
+                            .put("error", res.reason)
+                    }
+                }
             }
 
             else -> JSONObject().put("error", "Unknown tool: $name")

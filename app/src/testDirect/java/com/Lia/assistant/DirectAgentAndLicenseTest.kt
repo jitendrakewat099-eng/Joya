@@ -98,9 +98,12 @@ class DirectAgentAndLicenseTest {
         )
         assertTrue(bad.isFailure)
 
-        val confirmRefused = SocialAgentController.controlTask(
-            JSONObject().put("command", "CONFIRM").put("user_confirmed", false)
-        )
+        val confirmRefused = kotlinx.coroutines.runBlocking {
+            SocialAgentController.controlTask(
+                context = null,
+                args = JSONObject().put("command", "CONFIRM").put("user_confirmed", false)
+            )
+        }
         // Either no active task or refused confirmation — never auto-publishes
         assertFalse(confirmRefused.optString("status") == "COMPLETED")
     }

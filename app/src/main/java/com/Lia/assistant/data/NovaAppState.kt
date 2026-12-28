@@ -41,7 +41,7 @@ class NovaAppState(context: Context) {
 
     var personality by mutableStateOf(
         Personality.fromStored(
-            NovaPreferences.getString(appContext, NovaPreferences.Keys.PERSONALITY, Personality.NORMAL.name)
+            NovaPreferences.getString(appContext, NovaPreferences.Keys.PERSONALITY, Personality.GF_MODE.name)
         )
     )
         private set

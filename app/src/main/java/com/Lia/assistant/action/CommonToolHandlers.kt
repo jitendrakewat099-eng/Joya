@@ -65,7 +65,7 @@ object CommonToolHandlers {
             .put("minute", parsed.minute)
             .put("display_hindi", parsed.displayHindi)
             .put("trigger_epoch_ms", triggerMs)
-            .put("confirmation_hindi", "ठीक है, ${parsed.displayHindi} उठा दूँगा।")
+            .put("confirmation_hindi", "ठीक है जान, ${parsed.displayHindi} उठा दूँगी।")
     }
 
     fun cancelVoiceAlarm(context: Context): JSONObject {
@@ -1024,6 +1024,63 @@ object CommonToolHandlers {
                     .put("message_hindi", if (ok) "नक़्शे में $dest खोल दिया है।" else "नक़्शा ऐप नहीं खुल पाया।")
             }
             else -> JSONObject().put("error", "unknown_mode")
+        }
+    }
+
+    fun tellUniqueStory(context: Context, args: JSONObject): JSONObject {
+        val cat = com.Lia.assistant.core.JoyaStoryCategory.fromQuery(args.optString("category"))
+        val (story, progress) = com.Lia.assistant.core.JoyaStoryLibrary.nextUniqueStory(context, cat)
+        return JSONObject()
+            .put("result", "ok")
+            .put("story_id", story.id)
+            .put("category", cat.displayHindi)
+            .put("title", story.title)
+            .put("story_hindi", story.bodyHindi)
+            .put("style_hint", story.styleHint)
+            .put("seen_count", progress.first)
+            .put("total_in_category", progress.second)
+            .put("instruction", "Narrate this fresh unseen Hindi story with warm emotion and exact requested style — never repeat a story you told before.")
+    }
+
+    fun joyaPatternLock(context: Context, args: JSONObject): JSONObject {
+        val action = args.optString("action", "status").trim().lowercase()
+        val phrase = args.optString("phrase", "")
+        return when (action) {
+            "lock_now" -> {
+                val locked = com.Lia.assistant.core.JoyaPatternLockStore.lockNow(context)
+                JSONObject()
+                    .put("result", if (locked) "joya_locked" else "pattern_not_set")
+                    .put(
+                        "message_hindi",
+                        if (locked) "लॉक लगा दिया है जान। अब पैटर्न या बोलकर खोल सकते हो।"
+                        else "पहले Home पर Pattern बटन से पैटर्न बना लो जान।"
+                    )
+            }
+            "unlock_voice" -> {
+                val ok = com.Lia.assistant.core.JoyaPatternLockStore.unlockWithVoice(context, phrase)
+                JSONObject()
+                    .put("result", if (ok) "joya_unlocked" else "unlock_not_matched")
+                    .put(
+                        "message_hindi",
+                        if (ok) "खुल गया जान!"
+                        else "बोलकर अनलॉक वाक्य मैच नहीं हुआ — पैटर्न बनाओ या फिर सही वाक्य बोलो।"
+                    )
+            }
+            "open_phone_security" -> {
+                val ok = com.Lia.assistant.core.JoyaPatternLockStore.openPhoneSecuritySettings(context)
+                JSONObject()
+                    .put("result", if (ok) "security_settings_opened" else "unavailable")
+                    .put(
+                        "message_hindi",
+                        "फ़ोन की लॉक स्क्रीन सेटिंग खोल दी है। Android की सुरक्षा के कारण कोई ऐप सिस्टम लॉक पैटर्न नहीं बदल या खोल सकता।"
+                    )
+            }
+            else -> JSONObject()
+                .put("result", "ok")
+                .put("has_pattern", com.Lia.assistant.core.JoyaPatternLockStore.hasPattern.value)
+                .put("enabled", com.Lia.assistant.core.JoyaPatternLockStore.isEnabled.value)
+                .put("locked", com.Lia.assistant.core.JoyaPatternLockStore.isLocked.value)
+                .put("os_limit_note", "Pattern Lock works inside Joya. Android forbids third-party apps from unlocking the phone's system OS lock screen.")
         }
     }
 }

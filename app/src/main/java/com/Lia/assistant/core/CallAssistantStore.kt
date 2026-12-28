@@ -75,10 +75,10 @@ object CallAssistantStore {
     )
 
     fun buildAnswerForMeGreetingHindi(userName: String = "जितेंद्र"): String =
-        "मैं $userName का सहायक हूँ, वे अभी बात नहीं कर सकते। आप अपनी बात मुझे बता सकते हैं।"
+        "मैं $userName की असिस्टेंट हूँ, वे अभी बात नहीं कर सकते। आप अपनी बात मुझे बता सकते हैं।"
 
     fun buildAnswerForMeClosingHindi(): String =
-        "मैं आपका संदेश पहुँचा दूँगा, धन्यवाद।"
+        "मैं आपका संदेश पहुँचा दूँगी, धन्यवाद।"
 
     fun isInternationalNumber(number: String): Boolean {
         val clean = number.replace(Regex("[\\s\\-()]"), "")

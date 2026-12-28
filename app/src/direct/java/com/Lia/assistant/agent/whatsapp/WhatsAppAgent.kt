@@ -7,12 +7,19 @@ import android.content.Intent
 import android.os.Bundle
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import com.Lia.assistant.action.CommIntents
 import com.Lia.assistant.action.ContactResolver
 import com.Lia.assistant.action.NovaAccessibilityService
+import com.Lia.assistant.voice.AppCategory
+import com.Lia.assistant.voice.IdentityResponder
 import com.Lia.assistant.voice.IncomingMediaType
+import com.Lia.assistant.voice.IncomingMessageAlert
 import com.Lia.assistant.voice.IncomingMessageClassifier
+import com.Lia.assistant.voice.IncomingMessageEventBus
 import com.Lia.assistant.voice.SingleSendGuard
+import com.Lia.assistant.voice.VoiceSessionManager
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -29,16 +36,25 @@ data class UnreadMessageEntry(
 )
 
 class LiaNotificationListenerService : NotificationListenerService() {
+    companion object {
+        fun isEnabled(context: Context): Boolean =
+            runCatching {
+                NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
+            }.getOrDefault(false)
+    }
+
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         val pkg = sbn?.packageName ?: return
         if (pkg == packageName) return
+        val notification = sbn.notification ?: return
+        // Skip grouped summary placeholders ("3 new messages") so we only capture real messages
+        if ((notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
+
         val category = IncomingMessageClassifier.categoryForPackage(pkg)
         val appLabel = IncomingMessageClassifier.appLabelForPackage(pkg) ?: return
-        val notification = sbn.notification ?: return
         val extras = notification.extras ?: return
-        val title = extras.getCharSequence("android.title")?.toString()?.trim().orEmpty()
-        val text = (extras.getCharSequence("android.bigText") ?: extras.getCharSequence("android.text"))
-            ?.toString()?.trim().orEmpty()
+
+        val (title, text) = extractLatestSenderAndText(notification, extras)
         if (title.isEmpty() || text.isEmpty()) return
 
         var foundAction: Notification.Action? = null
@@ -107,6 +123,44 @@ class LiaNotificationListenerService : NotificationListenerService() {
             }
         }
 
+        val nightNow = runCatching {
+            val h = java.time.ZonedDateTime.now(com.Lia.assistant.core.IstTimeHelper.IST_ZONE).hour
+            h >= 22 || h <= 6
+        }.getOrDefault(false)
+        val isVeryUrgent = decision.riskLevel == com.Lia.assistant.voice.MessageRiskLevel.THREAT_OR_ABUSE ||
+            decision.riskLevel == com.Lia.assistant.voice.MessageRiskLevel.URGENT ||
+            decision.riskLevel == com.Lia.assistant.voice.MessageRiskLevel.SENSITIVE_MONEY_OTP
+        val quietAllowed = !config.sleepUrgentOnly || !nightNow || isVeryUrgent
+        val notSilenced = quietAllowed && !com.Lia.assistant.voice.QuietModeController.isSilencedNow()
+
+        val ownerRaw = com.Lia.assistant.data.NovaPreferences.getString(
+            this,
+            com.Lia.assistant.data.NovaPreferences.Keys.USER_NAME,
+            IdentityResponder.DEFAULT_OWNER_NAME
+        ).ifBlank { IdentityResponder.DEFAULT_OWNER_NAME }
+        val ownerHindi = IdentityResponder.hindiDisplayName(ownerRaw, "Jitendra", "जितेंद्र")
+
+        val autoReadAll = com.Lia.assistant.data.NovaPreferences.getBoolean(
+            this,
+            com.Lia.assistant.data.NovaPreferences.Keys.AUTO_READ_ALL_NOTIFICATIONS,
+            true
+        )
+        val shouldAnnounce = autoReadAll ||
+            category == AppCategory.CHAT ||
+            category == AppCategory.SOCIAL ||
+            appLabel == "Phone Call" ||
+            decision.alertOwnerNow
+        val alert = IncomingMessageAlert(
+            appLabel = appLabel,
+            sender = title,
+            text = text,
+            mediaTypeLabel = entry.mediaType.labelHindi,
+            sensitive = entry.sensitive,
+            riskLabelHindi = decision.riskLevel.labelHindi,
+            canQuickReply = canReply,
+            timestampMs = sbn.postTime.takeIf { it > 0L } ?: System.currentTimeMillis()
+        )
+
         if (decision.alertOwnerNow) {
             com.Lia.assistant.voice.ZoyaGlowController.triggerAlert(
                 "critical_alert",
@@ -114,19 +168,14 @@ class LiaNotificationListenerService : NotificationListenerService() {
                 holdMs = 6_000L,
                 playChime = true
             )
-            val nightNow = runCatching {
-                val h = java.time.ZonedDateTime.now(com.Lia.assistant.core.IstTimeHelper.IST_ZONE).hour
-                h >= 22 || h <= 6
-            }.getOrDefault(false)
-            val isVeryUrgent = decision.riskLevel == com.Lia.assistant.voice.MessageRiskLevel.THREAT_OR_ABUSE ||
-                decision.riskLevel == com.Lia.assistant.voice.MessageRiskLevel.URGENT ||
-                decision.riskLevel == com.Lia.assistant.voice.MessageRiskLevel.SENSITIVE_MONEY_OTP
-            val quietAllowed = !config.sleepUrgentOnly || !nightNow || isVeryUrgent
-            if (quietAllowed && !com.Lia.assistant.voice.QuietModeController.isSilencedNow()) {
-                com.Lia.assistant.voice.LocalTtsFallback.speak(
-                    this,
-                    "जितेंद्र जी, $appLabel पर $title का ${decision.riskLevel.labelHindi} संदेश आया है।"
-                )
+        }
+
+        if (shouldAnnounce && notSilenced && (!replied || autoReadAll)) {
+            if (VoiceSessionManager.isActive.value) {
+                IncomingMessageEventBus.emit(alert)
+            } else {
+                val spoken = IncomingMessageEventBus.formatSpokenAnnouncement(ownerHindi, alert)
+                com.Lia.assistant.voice.LocalTtsFallback.speak(this, spoken)
             }
         }
 
@@ -148,6 +197,33 @@ class LiaNotificationListenerService : NotificationListenerService() {
                 isVip = isVip
             )
         )
+    }
+
+    /**
+     * Reads the newest real sender + text from MessagingStyle notifications first
+     * (WhatsApp, Instagram DM, Telegram, Messenger, SMS), then falls back to bigText/text.
+     */
+    private fun extractLatestSenderAndText(
+        notification: Notification,
+        extras: Bundle
+    ): Pair<String, String> {
+        val style = runCatching {
+            NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(notification)
+        }.getOrNull()
+        val lastMsg = style?.messages?.lastOrNull { !it.text.isNullOrBlank() }
+        if (lastMsg != null) {
+            val sender = lastMsg.person?.name?.toString()?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?: extras.getCharSequence("android.title")?.toString()?.trim().orEmpty()
+            val body = lastMsg.text?.toString()?.trim().orEmpty()
+            if (sender.isNotEmpty() && body.isNotEmpty()) {
+                return sender to body
+            }
+        }
+        val title = extras.getCharSequence("android.title")?.toString()?.trim().orEmpty()
+        val text = (extras.getCharSequence("android.bigText") ?: extras.getCharSequence("android.text"))
+            ?.toString()?.trim().orEmpty()
+        return title to text
     }
 }
 

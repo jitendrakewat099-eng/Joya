@@ -43,12 +43,23 @@ object LiaToolCatalog {
         put(
             functionDecl(
                 name = "send_prompt_to_chat",
-                description = "Generate any requested prompt and send it directly into the Chat screen so the user can view and copy it.",
+                description = "ONLY call when the user EXPLICITLY asks to write/generate a reusable AI prompt. NEVER call for normal chat, stories, or phone actions.",
                 params = mapOf(
                     "title" to "Short descriptive title for the prompt",
                     "prompt_text" to "The complete ready-to-use prompt text in the requested language"
                 ),
                 required = listOf("prompt_text")
+            )
+        )
+        put(
+            functionDecl(
+                name = "post_instagram_story",
+                description = "Open the Instagram Story editor with a selected Photo Picker image and optional song/@mention copied for quick paste. Opens the zero-permission Photo Picker if no photo is selected yet.",
+                params = mapOf(
+                    "media_uri" to "Optional content:// URI of the selected photo",
+                    "music_query" to "Optional song name requested by the user",
+                    "mention_handle" to "Optional exact @username to mention on the Story"
+                )
             )
         )
         put(
@@ -162,5 +173,7 @@ object LiaToolCatalog {
         put(LifeHubDeclarations.manageMoneyAndUdhar())
         put(LifeHubDeclarations.manageCookingTravelHealth())
         put(LifeHubDeclarations.manageModesPeopleWork())
+        put(ZoyaToolDeclarations.tellUniqueStory())
+        put(ZoyaToolDeclarations.joyaPatternLock())
     }
 }
