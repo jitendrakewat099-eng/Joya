@@ -17,12 +17,12 @@ class GeminiLiveClient(
     val model: String = MODEL
 ) {
     companion object {
-        const val MODEL = "models/gemini-live-duplex-1"
+        const val MODEL = "models/gemini-live-1"
         val LIVE_MODEL_CHAIN: List<String> = listOf(
-            "models/gemini-live-duplex-1",
             "models/gemini-live-1",
             "models/gemini-4-live",
-            "models/gemini-2.5-flash-native-audio-preview-12-2025"
+            "models/gemini-2.5-flash-native-audio-preview-12-2025",
+            "models/gemini-live-duplex-1"
         )
         private const val WS_BASE =
             "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
@@ -84,7 +84,9 @@ class GeminiLiveClient(
         systemInstruction: String,
         voiceName: String = "Leda",
         lowBandwidth: Boolean = false,
-        resumptionHandle: String? = null
+        resumptionHandle: String? = null,
+        enableSessionExtensions: Boolean = true,
+        includeTools: Boolean = true
     ) {
         val cleanKey = apiKey.trim()
         if (cleanKey.isEmpty()) {
@@ -103,7 +105,13 @@ class GeminiLiveClient(
         webSocket = chosenClient.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 lastInboundMs = System.currentTimeMillis()
-                val setupPayload = buildSetupPayload(systemInstruction, voiceName, resumptionHandle)
+                val setupPayload = buildSetupPayload(
+                    systemInstruction = systemInstruction,
+                    voiceName = voiceName,
+                    resumptionHandle = resumptionHandle,
+                    enableSessionExtensions = enableSessionExtensions,
+                    includeTools = includeTools
+                )
                 webSocket.send(setupPayload.toString())
             }
 
@@ -120,11 +128,16 @@ class GeminiLiveClient(
                 if (!closedByClient) {
                     val code = response?.code ?: 0
                     val codeInfo = response?.code?.let { " (HTTP $it)" }.orEmpty()
+                    val detail = if (code == 0) {
+                        t.message?.trim()?.take(60)?.takeIf { it.isNotEmpty() }?.let { " ($it)" }.orEmpty()
+                    } else {
+                        ""
+                    }
                     val reason = when (response?.code) {
                         401, 403 -> "Authentication failed$codeInfo. Check your Gemini API key."
                         404 -> "Live model unavailable$codeInfo."
                         429 -> "Rate limit reached$codeInfo. Try again shortly."
-                        else -> "Connection interrupted$codeInfo."
+                        else -> "Connection interrupted$codeInfo$detail."
                     }
                     if (!setupSucceeded && (code == 404 || code == 429)) {
                         listener.onSetupRejected(code, reason)
@@ -159,15 +172,15 @@ class GeminiLiveClient(
         val ws = webSocket ?: return false
         if (pcmBytes.isEmpty()) return false
         val encoded = Base64.encodeToString(pcmBytes, Base64.NO_WRAP)
-        val msg = JSONObject().put(
-            "realtimeInput",
-            JSONObject().put(
-                "audio",
-                JSONObject()
-                    .put("mimeType", AUDIO_MIME_TYPE)
-                    .put("data", encoded)
-            )
-        )
+        val chunkObj = JSONObject()
+            .put("mimeType", AUDIO_MIME_TYPE)
+            .put("data", encoded)
+        val realtimeInput = if (model.contains("2.5-flash", ignoreCase = true)) {
+            JSONObject().put("mediaChunks", JSONArray().put(chunkObj))
+        } else {
+            JSONObject().put("audio", chunkObj)
+        }
+        val msg = JSONObject().put("realtimeInput", realtimeInput)
         return ws.send(msg.toString())
     }
 
@@ -236,15 +249,11 @@ class GeminiLiveClient(
     internal fun buildSetupPayload(
         systemInstruction: String,
         voiceName: String,
-        resumptionHandle: String? = null
+        resumptionHandle: String? = null,
+        enableSessionExtensions: Boolean = true,
+        includeTools: Boolean = true
     ): JSONObject {
-        val declarations = LiaToolCatalog.declarations()
-        val sessionResumption = JSONObject().apply {
-            val cleanHandle = resumptionHandle?.trim().orEmpty()
-            if (cleanHandle.isNotEmpty()) {
-                put("handle", cleanHandle)
-            }
-        }
+        val declarations = if (includeTools) LiaToolCatalog.declarations() else JSONArray()
         val setup = JSONObject()
             .put("model", model)
             .put(
@@ -271,12 +280,21 @@ class GeminiLiveClient(
             )
             .put("inputAudioTranscription", JSONObject())
             .put("outputAudioTranscription", JSONObject())
-            // Prevents 15-min audio / 2-min video token cutoff so live chat runs continuously.
-            .put("contextWindowCompression", JSONObject().put("slidingWindow", JSONObject()))
-            // Keeps conversation state across WebSocket refreshes (never sets transparent=true).
-            .put("sessionResumption", sessionResumption)
 
-        if (declarations.length() > 0) {
+        if (enableSessionExtensions) {
+            val sessionResumption = JSONObject().apply {
+                val cleanHandle = resumptionHandle?.trim().orEmpty()
+                if (cleanHandle.isNotEmpty()) {
+                    put("handle", cleanHandle)
+                }
+            }
+            // Prevents 15-min audio / 2-min video token cutoff so live chat runs continuously.
+            setup.put("contextWindowCompression", JSONObject().put("slidingWindow", JSONObject()))
+            // Keeps conversation state across WebSocket refreshes (never sets transparent=true).
+            setup.put("sessionResumption", sessionResumption)
+        }
+
+        if (includeTools && declarations.length() > 0) {
             setup.put(
                 "tools",
                 JSONArray().put(JSONObject().put("functionDeclarations", declarations))

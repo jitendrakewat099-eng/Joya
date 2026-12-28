@@ -57,6 +57,7 @@ import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -170,6 +171,8 @@ fun HomeScreen(
 
     val orbState by VoiceSessionManager.state.collectAsStateWithLifecycle()
     val amplitude by VoiceSessionManager.amplitude.collectAsStateWithLifecycle()
+    val statusText by VoiceSessionManager.statusText.collectAsStateWithLifecycle()
+    val lastError by VoiceSessionManager.lastError.collectAsStateWithLifecycle()
     val serviceMode by VoiceForegroundService.mode.collectAsStateWithLifecycle()
     val standbyState by WakeWordStandbyManager.state.collectAsStateWithLifecycle()
     val currentMood by JoyaMoodController.mood.collectAsStateWithLifecycle()
@@ -379,6 +382,52 @@ fun HomeScreen(
                 reducedMotion = reducedMotion,
                 modifier = Modifier.fillMaxSize()
             )
+        }
+
+        val pillMessage = lastError?.takeIf { it.isNotBlank() }
+            ?: statusText.takeIf { orbState != NovaOrbState.IDLE && it.isNotBlank() }
+        if (pillMessage != null) {
+            val isErrorPill = !lastError.isNullOrBlank() || orbState == NovaOrbState.ERROR
+            Spacer(Modifier.height(6.dp))
+            Box(
+                modifier = Modifier
+                    .padding(horizontal = NovaSpacing.lg)
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(
+                        if (isErrorPill) colors.error.copy(alpha = 0.14f)
+                        else colors.accent.copy(alpha = 0.12f)
+                    )
+                    .border(
+                        width = 1.dp,
+                        color = if (isErrorPill) colors.error.copy(alpha = 0.45f)
+                        else colors.accent.copy(alpha = 0.30f),
+                        shape = RoundedCornerShape(16.dp)
+                    )
+                    .then(
+                        if (isErrorPill) {
+                            Modifier.clickable {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onOpenVoice()
+                            }
+                        } else {
+                            Modifier
+                        }
+                    )
+                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                    .testTag("home_voice_status_pill"),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = pillMessage,
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontWeight = FontWeight.SemiBold
+                    ),
+                    color = if (isErrorPill) colors.error else colors.textPrimary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
 
         Spacer(Modifier.height(8.dp))

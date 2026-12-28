@@ -51,6 +51,7 @@ object WakeWordStandbyManager {
     private var onWakeCallback: ((String) -> Unit)? = null
     private var running = false
     private var consecutiveErrors = 0
+    private var forceStandardRecognizer = false
     private var restartRunnable: Runnable? = null
     private var watchdogRunnable: Runnable? = null
     private var lastCallbackMs = 0L
@@ -122,9 +123,10 @@ object WakeWordStandbyManager {
 
     private fun ensureRecognizerLocked(ctx: Context) {
         if (recognizer != null) return
-        val created = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+        val tryOnDevice = !forceStandardRecognizer &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
             SpeechRecognizer.isOnDeviceRecognitionAvailable(ctx)
-        ) {
+        val created = if (tryOnDevice) {
             _usingOnDevice.value = true
             runCatching { SpeechRecognizer.createOnDeviceSpeechRecognizer(ctx) }.getOrNull()
         } else {
@@ -193,6 +195,15 @@ object WakeWordStandbyManager {
                     }
                     else -> {
                         consecutiveErrors += 1
+                        if (_usingOnDevice.value && consecutiveErrors >= 2) {
+                            // Offline hi-IN pack may be missing on this device — fall back to standard recognizer.
+                            forceStandardRecognizer = true
+                            _usingOnDevice.value = false
+                            consecutiveErrors = 0
+                            destroyRecognizerLocked()
+                            scheduleRestartLocked(delayMs = 250L)
+                            return
+                        }
                         val backoff = (200L * consecutiveErrors.coerceAtMost(6)).coerceAtMost(2_000L)
                         if (error == SpeechRecognizer.ERROR_CLIENT) {
                             destroyRecognizerLocked()

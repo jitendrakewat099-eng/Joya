@@ -157,6 +157,21 @@ object VoiceSessionManager {
     private var currentAttemptUsedHandle = false
 
     @Volatile
+    private var useSessionExtensions = true
+
+    @Volatile
+    private var includeToolsInSetup = true
+
+    @Volatile
+    private var pendingTapGreeting = false
+
+    @Volatile
+    private var authErrorSpokenThisSession = false
+
+    @Volatile
+    private var modelsFailedSpokenThisSession = false
+
+    @Volatile
     private var offlineNotifiedThisDrop = false
 
     @Volatile
@@ -240,6 +255,9 @@ object VoiceSessionManager {
             _state.value = NovaOrbState.ERROR
             _lastError.value = licenseCheck.message
             _statusText.value = licenseCheck.message
+            if (!QuietModeController.isSilencedNow()) {
+                LocalTtsFallback.speak(ctx, licenseCheck.message)
+            }
             return
         }
 
@@ -247,6 +265,9 @@ object VoiceSessionManager {
             _state.value = NovaOrbState.ERROR
             _lastError.value = "Add your Gemini API key in Settings first."
             _statusText.value = "Gemini API key needed"
+            if (!QuietModeController.isSilencedNow()) {
+                LocalTtsFallback.speak(ctx, "जान, Settings में Gemini API key जोड़ दो या अपडेट कर दो, अभी चाबी नहीं मिली।")
+            }
             return
         }
 
@@ -278,6 +299,11 @@ object VoiceSessionManager {
         rejectedModelsThisBurst = 0
         sessionResumptionHandle = null
         currentAttemptUsedHandle = false
+        useSessionExtensions = true
+        includeToolsInSetup = true
+        pendingTapGreeting = !pendingWakeGreeting && pendingWakeCommand.isBlank()
+        authErrorSpokenThisSession = false
+        modelsFailedSpokenThisSession = false
         everConnectedThisSession = false
         offlineNotifiedThisDrop = false
         lowBatteryWarnedThisSession = false
@@ -525,7 +551,7 @@ object VoiceSessionManager {
             val chosenModel = GeminiLiveClient.LIVE_MODEL_CHAIN[
                 activeLiveModelIndex.coerceIn(0, GeminiLiveClient.LIVE_MODEL_CHAIN.lastIndex)
             ]
-            val handleToUse = if (isResuming) sessionResumptionHandle else null
+            val handleToUse = if (isResuming && useSessionExtensions) sessionResumptionHandle else null
             currentAttemptUsedHandle = !handleToUse.isNullOrBlank()
             val client = GeminiLiveClient(
                 apiKey = apiKey,
@@ -537,7 +563,9 @@ object VoiceSessionManager {
                 systemInstruction = prompt,
                 voiceName = voiceName,
                 lowBandwidth = lowBw,
-                resumptionHandle = handleToUse
+                resumptionHandle = handleToUse,
+                enableSessionExtensions = useSessionExtensions,
+                includeTools = includeToolsInSetup
             )
         }
     }
@@ -576,31 +604,58 @@ object VoiceSessionManager {
                 micStartedForEpoch = epoch
                 val ok = audioIO?.startMic() ?: false
                 if (!ok) {
-                    _lastError.value = "Microphone unavailable"
-                    _state.value = NovaOrbState.ERROR
-                    _statusText.value = "Microphone unavailable"
+                    // Wait briefly for WakeWordStandbyManager's SpeechRecognizer to release the mic hardware, then retry.
+                    scope.launch {
+                        var started = false
+                        repeat(2) {
+                            delay(250L)
+                            if (!isCurrent()) return@launch
+                            if (audioIO?.startMic() == true) {
+                                started = true
+                                return@repeat
+                            }
+                        }
+                        if (!started && isCurrent()) {
+                            _lastError.value = "Microphone unavailable"
+                            _state.value = NovaOrbState.ERROR
+                            _statusText.value = "Microphone unavailable"
+                            if (!QuietModeController.isSilencedNow()) {
+                                LocalTtsFallback.speak(ctx, "जान, माइक चालू नहीं हो पा रहा है — कृपया माइक्रोफ़ोन अनुमति चेक करो।")
+                            }
+                        }
+                    }
                 }
             }
             val queued = pendingTurnOnDrop.trim()
             val wakeCmd = pendingWakeCommand.trim()
             val greetWake = pendingWakeGreeting
+            val greetTap = pendingTapGreeting
             if (queued.isNotEmpty()) {
                 pendingTurnOnDrop = ""
                 pendingWakeCommand = ""
                 pendingWakeGreeting = false
+                pendingTapGreeting = false
                 liveClient?.sendClientTextTurn(
                     "Connection dropped briefly right after the user said: \"$queued\". Respond directly to that without repeating greetings."
                 )
             } else if (wakeCmd.isNotEmpty()) {
                 pendingWakeCommand = ""
                 pendingWakeGreeting = false
+                pendingTapGreeting = false
                 lastLiveActivityMs = System.currentTimeMillis()
                 liveClient?.sendClientTextTurn(wakeCmd)
             } else if (greetWake) {
                 pendingWakeGreeting = false
+                pendingTapGreeting = false
                 lastLiveActivityMs = System.currentTimeMillis()
                 liveClient?.sendClientTextTurn(
                     "User just called you by wake word to start a live chat. Greet warmly and briefly in sweet feminine Hindi right now: \"हाँ जान, बोलो मैं सुन रही हूँ! आज क्या काम करना है?\""
+                )
+            } else if (greetTap) {
+                pendingTapGreeting = false
+                lastLiveActivityMs = System.currentTimeMillis()
+                liveClient?.sendClientTextTurn(
+                    "User just tapped Talk to start a live chat. Greet warmly and briefly in sweet feminine Hindi right now: \"हाँ जान, बोलो मैं सुन रही हूँ!\""
                 )
             }
             startLiveCameraIfAllowed(ctx)
@@ -1126,6 +1181,18 @@ object VoiceSessionManager {
             if (!isCurrent()) return
             _lastError.value = message
             preserveUnansweredTurn()
+            val isAuthIssue = message.contains("401") ||
+                message.contains("403") ||
+                message.contains("missing", ignoreCase = true)
+            if (isAuthIssue) {
+                if (!authErrorSpokenThisSession && !QuietModeController.isSilencedNow()) {
+                    authErrorSpokenThisSession = true
+                    LocalTtsFallback.speak(ctx, "जान, Gemini API key जुड़ी नहीं है या गलत है। Settings में जाकर ठीक कर दो।")
+                }
+                _state.value = NovaOrbState.ERROR
+                _statusText.value = message
+                return
+            }
             if (!NetworkResilience.isOnline(ctx) && !QuietModeController.isSilencedNow() && !offlineNotifiedThisDrop) {
                 offlineNotifiedThisDrop = true
                 val fallbackMsg = "नेटवर्क कमज़ोर है। ऑफ़लाइन कमांड चल रहे हैं, कनेक्शन अपने आप जुड़ जाएगा।"
@@ -1164,6 +1231,20 @@ object VoiceSessionManager {
                 scheduleReconnect(ctx, immediate = true)
                 return
             }
+            if (useSessionExtensions && code != 404 && code != 429) {
+                // Model may not accept contextWindowCompression/sessionResumption on this endpoint — retry minimal setup.
+                useSessionExtensions = false
+                scheduleReconnect(ctx, immediate = true)
+                return
+            }
+            if (includeToolsInSetup && code != 404 && code != 429) {
+                // Tier-3 fallback: retry voice-only setup without large tool declarations so Joya can still talk.
+                includeToolsInSetup = false
+                scheduleReconnect(ctx, immediate = true)
+                return
+            }
+            useSessionExtensions = true
+            includeToolsInSetup = true
             rejectedModelsThisBurst++
             activeLiveModelIndex = (activeLiveModelIndex + 1) % GeminiLiveClient.LIVE_MODEL_CHAIN.size
             if (rejectedModelsThisBurst < GeminiLiveClient.LIVE_MODEL_CHAIN.size) {
@@ -1172,6 +1253,10 @@ object VoiceSessionManager {
             } else {
                 rejectedModelsThisBurst = 0
                 _lastError.value = reason
+                if (!modelsFailedSpokenThisSession && !QuietModeController.isSilencedNow()) {
+                    modelsFailedSpokenThisSession = true
+                    LocalTtsFallback.speak(ctx, "जान, अभी लाइव आवाज़ वाला मॉडल नहीं जुड़ पा रहा है। मैं फिर से कोशिश कर रही हूँ।")
+                }
                 scheduleReconnect(ctx, immediate = false)
             }
         }
@@ -1401,7 +1486,7 @@ object VoiceSessionManager {
             val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
                 .setAudioAttributes(
                     AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
                         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                         .build()
                 )
@@ -1714,6 +1799,11 @@ object VoiceSessionManager {
         everConnectedThisSession = false
         sessionResumptionHandle = null
         currentAttemptUsedHandle = false
+        useSessionExtensions = true
+        includeToolsInSetup = true
+        pendingTapGreeting = false
+        authErrorSpokenThisSession = false
+        modelsFailedSpokenThisSession = false
         rejectedModelsThisBurst = 0
         offlineNotifiedThisDrop = false
         thermalThrottled = false

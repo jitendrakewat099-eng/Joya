@@ -22,12 +22,12 @@ class GeminiLiveClientTest {
     }
 
     @Test
-    fun primaryModelAndChainStartWithDuplexAndExclude31Live() {
-        assertEquals("models/gemini-live-duplex-1", GeminiLiveClient.MODEL)
-        assertTrue(GeminiLiveClient.LIVE_MODEL_CHAIN.contains("models/gemini-live-duplex-1"))
-        assertTrue(GeminiLiveClient.LIVE_MODEL_CHAIN.contains("models/gemini-live-1"))
+    fun primaryModelIsLive1WithAllFallbacksAndExcludes31Live() {
+        assertEquals("models/gemini-live-1", GeminiLiveClient.MODEL)
+        assertEquals("models/gemini-live-1", GeminiLiveClient.LIVE_MODEL_CHAIN.first())
         assertTrue(GeminiLiveClient.LIVE_MODEL_CHAIN.contains("models/gemini-4-live"))
         assertTrue(GeminiLiveClient.LIVE_MODEL_CHAIN.contains("models/gemini-2.5-flash-native-audio-preview-12-2025"))
+        assertTrue(GeminiLiveClient.LIVE_MODEL_CHAIN.contains("models/gemini-live-duplex-1"))
         assertFalse(GeminiLiveClient.MODEL.contains("3.1"))
         assertTrue(GeminiLiveClient.LIVE_MODEL_CHAIN.none { it.contains("3.1-flash-live") })
     }
@@ -41,12 +41,32 @@ class GeminiLiveClientTest {
             resumptionHandle = null
         )
         val setup = payload.getJSONObject("setup")
-        assertEquals("models/gemini-live-duplex-1", setup.getString("model"))
+        assertEquals("models/gemini-live-1", setup.getString("model"))
         assertTrue(setup.has("contextWindowCompression"))
         assertTrue(setup.getJSONObject("contextWindowCompression").has("slidingWindow"))
         val resumption = setup.getJSONObject("sessionResumption")
         assertFalse(resumption.has("transparent"))
         assertFalse(resumption.has("handle"))
+
+        val minimal = client.buildSetupPayload(
+            systemInstruction = "Be Joya",
+            voiceName = "Leda",
+            resumptionHandle = "ignored",
+            enableSessionExtensions = false
+        ).getJSONObject("setup")
+        assertFalse(minimal.has("contextWindowCompression"))
+        assertFalse(minimal.has("sessionResumption"))
+
+        val voiceOnly = client.buildSetupPayload(
+            systemInstruction = "Be Joya",
+            voiceName = "Leda",
+            resumptionHandle = "ignored",
+            enableSessionExtensions = false,
+            includeTools = false
+        ).getJSONObject("setup")
+        assertFalse(voiceOnly.has("contextWindowCompression"))
+        assertFalse(voiceOnly.has("sessionResumption"))
+        assertFalse(voiceOnly.has("tools"))
     }
 
     @Test
