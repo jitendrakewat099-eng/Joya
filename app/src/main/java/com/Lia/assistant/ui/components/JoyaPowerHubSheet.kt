@@ -65,6 +65,7 @@ import com.Lia.assistant.voice.VoiceServiceMode
 enum class JoyaHubTab(val label: String) {
     PATTERN("Pattern"),
     STORIES("Stories"),
+    TOOLS("Tools"),
     CONTROLS("Controls")
 }
 
@@ -139,6 +140,7 @@ fun JoyaPowerHubSheet(
             when (tab) {
                 JoyaHubTab.PATTERN -> PatternTabContent(onLocked = onDismiss)
                 JoyaHubTab.STORIES -> StoriesTabContent()
+                JoyaHubTab.TOOLS -> JoyaSmartToolsTab()
                 JoyaHubTab.CONTROLS -> ControlsTabContent(
                     appState = appState,
                     onLightingChanged = onLightingChanged
@@ -158,7 +160,7 @@ private fun PatternTabContent(onLocked: () -> Unit) {
     var feedback by remember {
         mutableStateOf(
             if (hasPattern) "नया पैटर्न बनाने के लिए कम से कम 4 डॉट जोड़ो"
-            else "कम से कम 4 डॉट जोड़कर पैटर्न सेट करो जान"
+            else "कम से कम 4 डॉट जोड़कर पैटर्न सेट करो बॉस"
         )
     }
     var voicePhrase by remember { mutableStateOf(JoyaPatternLockStore.getVoicePhrase(context)) }
@@ -182,7 +184,7 @@ private fun PatternTabContent(onLocked: () -> Unit) {
                     feedback = "पैटर्न सेव हो गया और चालू है! अब बोलकर भी खोल सकते हो।"
                 } else {
                     padStatus = PatternPadStatus.ERROR
-                    feedback = "कम से कम 4 अलग-अलग डॉट जोड़ो जान।"
+                    feedback = "कम से कम 4 अलग-अलग डॉट जोड़ो बॉस।"
                 }
             },
             modifier = Modifier
@@ -216,7 +218,7 @@ private fun PatternTabContent(onLocked: () -> Unit) {
                         onLocked()
                     } else {
                         padStatus = PatternPadStatus.ERROR
-                        feedback = "पहले ऊपर पैटर्न बनाओ जान।"
+                        feedback = "पहले ऊपर पैटर्न बनाओ बॉस।"
                     }
                 },
                 modifier = Modifier

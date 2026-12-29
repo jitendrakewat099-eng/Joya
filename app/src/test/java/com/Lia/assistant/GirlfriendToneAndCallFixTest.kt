@@ -21,21 +21,21 @@ class GirlfriendToneAndCallFixTest {
 
     @Test
     fun girlfriendAndNormalInstructionsUseFeminineHindiAndBanBhaiya() {
-        assertTrue(Personality.GF_MODE.systemInstruction.contains("जान"))
+        assertTrue(Personality.GF_MODE.systemInstruction.contains("बॉस"))
         assertTrue(Personality.GF_MODE.systemInstruction.contains("भैया"))
         assertTrue(Personality.GF_MODE.systemInstruction.contains("कर रही हूँ"))
-        assertTrue(Personality.NORMAL.systemInstruction.contains("जान"))
+        assertTrue(Personality.NORMAL.systemInstruction.contains("बॉस"))
         assertTrue(Personality.NORMAL.systemInstruction.contains("कर रही हूँ"))
     }
 
     @Test
-    fun promptUsesFeminineHindiCallsJaanAndRemovesMasculineSelfVerbs() {
+    fun promptUsesFeminineHindiCallsBossAndRemovesMasculineSelfVerbs() {
         val prompt = PersonalityPromptBuilder.build(
             personality = Personality.GF_MODE,
             language = LanguagePreference.HINDI
         )
         assertTrue(prompt.startsWith("CORE RULES ("))
-        assertTrue(prompt.contains("जान"))
+        assertTrue(prompt.contains("बॉस"))
         assertTrue(prompt.contains("उठा लूँ या काट दूँ?"))
         assertTrue(prompt.contains("जी, बताइए?"))
         assertTrue(prompt.contains("मैं Jitendra की असिस्टेंट हूँ"))

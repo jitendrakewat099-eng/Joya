@@ -2,6 +2,7 @@ package com.Lia.assistant.voice
 
 import com.Lia.assistant.data.ApiBudgetManager
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -31,17 +32,20 @@ object GeminiTextClient {
         "gemini-helium",
         "gemini-4-hydrogen",
         "gemini-3.8-flash",
+        "gemini-3.7-flash",
         "gemini-3.6-flash",
+        "gemini-3.5-flash",
         "gemini-3.5-flash-lite",
         "gemini-3.1-flash-lite",
+        "gemini-2.5-flash-lite",
         "gemini-3-flash-preview",
         "gemma-4-31b-it",
         "gemma-4-26b-a4b-it"
     )
 
-    private const val COOLDOWN_NOT_FOUND_MS = 30 * 60_000L
-    private const val COOLDOWN_RATE_LIMIT_MS = 90_000L
-    private const val COOLDOWN_SERVER_ERROR_MS = 30_000L
+    internal const val COOLDOWN_RETRYABLE_MS = 45_000L
+    internal const val COOLDOWN_NON_RETRYABLE_MS = 300_000L
+    private const val MAX_FAILOVER_PASSES = 2
 
     internal val httpClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
@@ -63,16 +67,45 @@ object GeminiTextClient {
         modelCooldownUntilMs.clear()
     }
 
-    internal fun markModelCooldown(model: String, httpCode: Int, nowMs: Long = System.currentTimeMillis()) {
-        val duration = when (httpCode) {
-            404 -> COOLDOWN_NOT_FOUND_MS
-            429 -> COOLDOWN_RATE_LIMIT_MS
-            in 500..599 -> COOLDOWN_SERVER_ERROR_MS
+    internal fun isRetryableError(httpCode: Int, reason: String = ""): Boolean {
+        if (httpCode in setOf(429, 500, 502, 503, 504)) return true
+        val msg = reason.lowercase()
+        return listOf(
+            "429",
+            "too many requests",
+            "quota",
+            "resource_exhausted",
+            "rate limit",
+            "unavailable",
+            "deadline",
+            "timeout"
+        ).any { it in msg }
+    }
+
+    internal fun markModelCooldown(
+        model: String,
+        httpCode: Int,
+        nowMs: Long = System.currentTimeMillis(),
+        reason: String = ""
+    ) {
+        val duration = when {
+            isRetryableError(httpCode, reason) -> COOLDOWN_RETRYABLE_MS
+            httpCode == 400 || httpCode == 404 -> COOLDOWN_NON_RETRYABLE_MS
             else -> 0L
         }
         if (duration > 0L) {
             modelCooldownUntilMs[model] = nowMs + duration
         }
+    }
+
+    internal fun soonestCooldownWaitMs(
+        models: List<String>,
+        nowMs: Long = System.currentTimeMillis()
+    ): Long {
+        if (models.isEmpty()) return 0L
+        if (models.any { !isModelCoolingDown(it, nowMs) }) return 0L
+        val soonest = models.minOfOrNull { modelCooldownUntilMs[it] ?: nowMs } ?: nowMs
+        return (soonest - nowMs).coerceIn(50L, 2_000L)
     }
 
     internal fun isModelCoolingDown(model: String, nowMs: Long = System.currentTimeMillis()): Boolean {
@@ -215,78 +248,96 @@ object GeminiTextClient {
         var lastError = "Couldn't reach Gemini. Check your connection and try again."
         for (candidateKey in healthyKeys) {
             val discovered = discoverModelsIfNeeded(candidateKey)
-            val candidates = buildFailoverChain(discovered)
+            val allCandidates = buildFailoverChain(discovered)
             var keyInvalid = false
             var sawQuotaOrServerError = false
 
-            for (model in candidates) {
-                val payload = JSONObject()
-                    .put("contents", contents)
-                    .apply {
-                        // Gemma instruction-tuned models may also accept systemInstruction on v1beta;
-                        // include it cleanly for all Gemini & Gemma models.
-                        if (systemInstruction.isNotBlank()) {
-                            put(
-                                "systemInstruction",
-                                JSONObject().put(
-                                    "parts",
-                                    JSONArray().put(JSONObject().put("text", systemInstruction))
-                                )
-                            )
-                        }
-                    }
-
-                val request = Request.Builder()
-                    .url("$BASE_URL/models/$model:generateContent")
-                    .header("x-goog-api-key", candidateKey)
-                    .post(payload.toString().toRequestBody(JSON_MEDIA))
-                    .build()
-
-                try {
-                    httpClient.newCall(request).execute().use { response ->
-                        val bodyStr = response.body?.string().orEmpty()
-                        if (!response.isSuccessful) {
-                            val code = response.code
-                            val reason = parseApiErrorReason(bodyStr)
-                            if (code == 401 || code == 403) {
-                                ApiBudgetManager.markKeyError(candidateKey, code)
-                                lastError = "Invalid Gemini API key (HTTP $code)."
-                                keyInvalid = true
-                                return@use
-                            }
-                            if (code == 404 || code == 429 || code in 500..599) {
-                                markModelCooldown(model, code)
-                                if (code == 429 || code in 500..599) {
-                                    sawQuotaOrServerError = true
-                                }
-                                lastError = when (code) {
-                                    404 -> "Model $model unavailable — trying next model."
-                                    429 -> "Rate limit on $model — switching to backup model."
-                                    else -> "Gemini busy on $model (HTTP $code) — switching to backup model."
-                                }
-                                // Move on to next model immediately.
-                                return@use
-                            }
-                            lastError = "Gemini error ($model, HTTP $code): $reason"
-                            return@use
-                        }
-                        val text = extractReplyText(bodyStr)
-                        if (text.isNullOrBlank()) {
-                            lastError = "Empty or filtered reply from $model — trying next model."
-                            return@use
-                        }
-                        val trimmed = text.trim()
-                        cachedModel = model
-                        if (canUseCache) {
-                            ApiBudgetManager.putCachedReply(lastUserPrompt, trimmed, model)
-                        }
-                        return@withContext ChatReplyResult.Success(trimmed, model)
-                    }
-                } catch (_: IOException) {
-                    markModelCooldown(model, 503)
-                    lastError = "Couldn't reach $model — trying backup model."
+            for (pass in 0 until MAX_FAILOVER_PASSES) {
+                val nowMs = System.currentTimeMillis()
+                val candidates = allCandidates.filterNot { isModelCoolingDown(it, nowMs) }
+                if (candidates.isEmpty()) {
+                    val waitMs = soonestCooldownWaitMs(allCandidates, nowMs)
+                    if (waitMs > 0L) delay(waitMs)
+                    continue
                 }
+
+                for (model in candidates) {
+                    val payload = JSONObject()
+                        .put("contents", contents)
+                        .apply {
+                            // Gemma instruction-tuned models may also accept systemInstruction on v1beta;
+                            // include it cleanly for all Gemini & Gemma models.
+                            if (systemInstruction.isNotBlank()) {
+                                put(
+                                    "systemInstruction",
+                                    JSONObject().put(
+                                        "parts",
+                                        JSONArray().put(JSONObject().put("text", systemInstruction))
+                                    )
+                                )
+                            }
+                        }
+
+                    val request = Request.Builder()
+                        .url("$BASE_URL/models/$model:generateContent")
+                        .header("x-goog-api-key", candidateKey)
+                        .post(payload.toString().toRequestBody(JSON_MEDIA))
+                        .build()
+
+                    try {
+                        httpClient.newCall(request).execute().use { response ->
+                            val bodyStr = response.body?.string().orEmpty()
+                            if (!response.isSuccessful) {
+                                val code = response.code
+                                val reason = parseApiErrorReason(bodyStr)
+                                if (code == 401 || code == 403) {
+                                    ApiBudgetManager.markKeyError(candidateKey, code)
+                                    lastError = "Invalid Gemini API key (HTTP $code)."
+                                    keyInvalid = true
+                                    return@use
+                                }
+                                if (isRetryableError(code, reason) || code == 400 || code == 404) {
+                                    markModelCooldown(model, code, reason = reason)
+                                    if (isRetryableError(code, reason)) {
+                                        sawQuotaOrServerError = true
+                                    }
+                                    lastError = when (code) {
+                                        404, 400 -> "Model $model unavailable — trying next model."
+                                        429 -> "Rate limit on $model — switching to backup model."
+                                        else -> "Gemini busy on $model (HTTP $code) — switching to backup model."
+                                    }
+                                    // Move on to next model immediately.
+                                    return@use
+                                }
+                                markModelCooldown(model, 400, reason = reason)
+                                lastError = "Gemini error ($model, HTTP $code): $reason"
+                                return@use
+                            }
+                            val text = extractReplyText(bodyStr)
+                            if (text.isNullOrBlank()) {
+                                markModelCooldown(model, 503, reason = "empty reply")
+                                lastError = "Empty or filtered reply from $model — trying next model."
+                                return@use
+                            }
+                            val trimmed = text.trim()
+                            cachedModel = model
+                            if (canUseCache) {
+                                ApiBudgetManager.putCachedReply(lastUserPrompt, trimmed, model)
+                            }
+                            return@withContext ChatReplyResult.Success(trimmed, model)
+                        }
+                    } catch (err: IOException) {
+                        markModelCooldown(model, 503, reason = err.message.orEmpty())
+                        sawQuotaOrServerError = true
+                        lastError = "Couldn't reach $model — trying backup model."
+                    }
+                    if (keyInvalid) break
+                }
+
                 if (keyInvalid) break
+                if (pass + 1 < MAX_FAILOVER_PASSES) {
+                    delay(250L)
+                }
             }
 
             if (sawQuotaOrServerError && !keyInvalid) {

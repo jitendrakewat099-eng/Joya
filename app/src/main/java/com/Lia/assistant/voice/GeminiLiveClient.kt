@@ -20,10 +20,96 @@ class GeminiLiveClient(
         const val MODEL = "models/gemini-live-1"
         val LIVE_MODEL_CHAIN: List<String> = listOf(
             "models/gemini-live-1",
+            "models/gemini-live-duplex-1",
             "models/gemini-4-live",
-            "models/gemini-2.5-flash-native-audio-preview-12-2025",
-            "models/gemini-live-duplex-1"
+            "models/gemini-2.5-flash-native-audio-preview-12-2025"
         )
+        internal const val LIVE_COOLDOWN_RETRYABLE_MS = 45_000L
+        internal const val LIVE_COOLDOWN_UNAVAILABLE_MS = 300_000L
+        private val liveCooldownUntilMs = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+        fun clearLiveCooldowns() {
+            liveCooldownUntilMs.clear()
+        }
+
+        internal fun isRetryableLiveError(code: Int, reason: String): Boolean {
+            if (code in setOf(429, 500, 502, 503, 504)) return true
+            val msg = reason.lowercase()
+            return listOf(
+                "429",
+                "too many requests",
+                "quota",
+                "resource_exhausted",
+                "rate limit",
+                "unavailable",
+                "deadline",
+                "timeout",
+                "interrupted"
+            ).any { it in msg }
+        }
+
+        internal fun markLiveModelCooldown(
+            model: String,
+            code: Int,
+            reason: String,
+            nowMs: Long = System.currentTimeMillis()
+        ) {
+            val clean = model.trim()
+            if (clean.isEmpty()) return
+            val duration = if (isRetryableLiveError(code, reason)) {
+                LIVE_COOLDOWN_RETRYABLE_MS
+            } else {
+                LIVE_COOLDOWN_UNAVAILABLE_MS
+            }
+            liveCooldownUntilMs[clean] = nowMs + duration
+        }
+
+        internal fun isLiveModelCoolingDown(
+            model: String,
+            nowMs: Long = System.currentTimeMillis()
+        ): Boolean {
+            val until = liveCooldownUntilMs[model] ?: return false
+            if (nowMs >= until) {
+                liveCooldownUntilMs.remove(model)
+                return false
+            }
+            return true
+        }
+
+        /**
+         * Returns the next healthy live model index in priority order, starting after [currentIndex].
+         * If every live model is cooling down, picks the one whose cooldown expires soonest so 24/7 voice never stalls.
+         */
+        internal fun selectNextLiveModelIndex(
+            currentIndex: Int,
+            nowMs: Long = System.currentTimeMillis()
+        ): Int {
+            val size = LIVE_MODEL_CHAIN.size
+            if (size == 0) return 0
+            for (offset in 1..size) {
+                val idx = (currentIndex + offset) % size
+                if (!isLiveModelCoolingDown(LIVE_MODEL_CHAIN[idx], nowMs)) {
+                    return idx
+                }
+            }
+            var bestIdx = (currentIndex + 1) % size
+            var soonest = Long.MAX_VALUE
+            for (i in LIVE_MODEL_CHAIN.indices) {
+                val until = liveCooldownUntilMs[LIVE_MODEL_CHAIN[i]] ?: 0L
+                if (until < soonest) {
+                    soonest = until
+                    bestIdx = i
+                }
+            }
+            return bestIdx
+        }
+
+        internal fun soonestLiveCooldownWaitMs(nowMs: Long = System.currentTimeMillis()): Long {
+            if (LIVE_MODEL_CHAIN.any { !isLiveModelCoolingDown(it, nowMs) }) return 0L
+            val soonest = LIVE_MODEL_CHAIN.minOfOrNull { liveCooldownUntilMs[it] ?: nowMs } ?: nowMs
+            return (soonest - nowMs).coerceIn(50L, 2_000L)
+        }
+
         private const val WS_BASE =
             "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
         const val AUDIO_MIME_TYPE = "audio/pcm;rate=16000"

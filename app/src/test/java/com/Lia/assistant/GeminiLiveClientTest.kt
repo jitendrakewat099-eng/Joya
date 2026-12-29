@@ -5,9 +5,15 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 
 class GeminiLiveClientTest {
+
+    @Before
+    fun setUp() {
+        GeminiLiveClient.clearLiveCooldowns()
+    }
 
     private val noopListener = object : GeminiLiveClient.Listener {
         override fun onSetupComplete() {}
@@ -24,12 +30,42 @@ class GeminiLiveClientTest {
     @Test
     fun primaryModelIsLive1WithAllFallbacksAndExcludes31Live() {
         assertEquals("models/gemini-live-1", GeminiLiveClient.MODEL)
-        assertEquals("models/gemini-live-1", GeminiLiveClient.LIVE_MODEL_CHAIN.first())
-        assertTrue(GeminiLiveClient.LIVE_MODEL_CHAIN.contains("models/gemini-4-live"))
-        assertTrue(GeminiLiveClient.LIVE_MODEL_CHAIN.contains("models/gemini-2.5-flash-native-audio-preview-12-2025"))
-        assertTrue(GeminiLiveClient.LIVE_MODEL_CHAIN.contains("models/gemini-live-duplex-1"))
+        assertEquals(
+            listOf(
+                "models/gemini-live-1",
+                "models/gemini-live-duplex-1",
+                "models/gemini-4-live",
+                "models/gemini-2.5-flash-native-audio-preview-12-2025"
+            ),
+            GeminiLiveClient.LIVE_MODEL_CHAIN
+        )
         assertFalse(GeminiLiveClient.MODEL.contains("3.1"))
         assertTrue(GeminiLiveClient.LIVE_MODEL_CHAIN.none { it.contains("3.1-flash-live") })
+    }
+
+    @Test
+    fun liveCooldownSkipsFailedModelsAndPicksSoonestExpiringWhenAllCoolDown() {
+        val now = 2_000_000L
+        GeminiLiveClient.markLiveModelCooldown("models/gemini-live-1", 429, "rate limit", nowMs = now)
+        assertTrue(GeminiLiveClient.isLiveModelCoolingDown("models/gemini-live-1", nowMs = now + 1_000L))
+        assertEquals(1, GeminiLiveClient.selectNextLiveModelIndex(0, nowMs = now + 1_000L))
+
+        GeminiLiveClient.markLiveModelCooldown("models/gemini-live-duplex-1", 404, "not found", nowMs = now)
+        assertEquals(2, GeminiLiveClient.selectNextLiveModelIndex(0, nowMs = now + 1_000L))
+
+        // Put all models in cooldown; index 2 expires earliest so it must be picked.
+        GeminiLiveClient.markLiveModelCooldown("models/gemini-4-live", 429, "quota", nowMs = now - 30_000L)
+        GeminiLiveClient.markLiveModelCooldown(
+            "models/gemini-2.5-flash-native-audio-preview-12-2025",
+            503,
+            "unavailable",
+            nowMs = now
+        )
+        assertEquals(2, GeminiLiveClient.selectNextLiveModelIndex(0, nowMs = now + 1_000L))
+        assertTrue(GeminiLiveClient.soonestLiveCooldownWaitMs(nowMs = now + 1_000L) in 50L..2_000L)
+
+        // After 45s retryable cooldown expires, gemini-live-1 is available again.
+        assertFalse(GeminiLiveClient.isLiveModelCoolingDown("models/gemini-live-1", nowMs = now + 46_000L))
     }
 
     @Test

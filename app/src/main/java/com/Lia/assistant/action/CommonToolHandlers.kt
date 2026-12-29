@@ -65,7 +65,7 @@ object CommonToolHandlers {
             .put("minute", parsed.minute)
             .put("display_hindi", parsed.displayHindi)
             .put("trigger_epoch_ms", triggerMs)
-            .put("confirmation_hindi", "ठीक है जान, ${parsed.displayHindi} उठा दूँगी।")
+            .put("confirmation_hindi", "ठीक है बॉस, ${parsed.displayHindi} उठा दूँगी।")
     }
 
     fun cancelVoiceAlarm(context: Context): JSONObject {
@@ -1052,8 +1052,8 @@ object CommonToolHandlers {
                     .put("result", if (locked) "joya_locked" else "pattern_not_set")
                     .put(
                         "message_hindi",
-                        if (locked) "लॉक लगा दिया है जान। अब पैटर्न या बोलकर खोल सकते हो।"
-                        else "पहले Home पर Pattern बटन से पैटर्न बना लो जान।"
+                        if (locked) "लॉक लगा दिया है बॉस। अब पैटर्न या बोलकर खोल सकते हो।"
+                        else "पहले Home पर Pattern बटन से पैटर्न बना लो बॉस।"
                     )
             }
             "unlock_voice" -> {
@@ -1062,7 +1062,7 @@ object CommonToolHandlers {
                     .put("result", if (ok) "joya_unlocked" else "unlock_not_matched")
                     .put(
                         "message_hindi",
-                        if (ok) "खुल गया जान!"
+                        if (ok) "खुल गया बॉस!"
                         else "बोलकर अनलॉक वाक्य मैच नहीं हुआ — पैटर्न बनाओ या फिर सही वाक्य बोलो।"
                     )
             }

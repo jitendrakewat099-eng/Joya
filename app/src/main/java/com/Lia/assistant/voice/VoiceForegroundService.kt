@@ -116,7 +116,7 @@ class VoiceForegroundService : Service() {
                 IncomingCallAnnouncer.start(applicationContext) { callerLabel ->
                     if (QuietModeController.isSilencedNow()) return@start
                     val spoken = ZoyaCallHelper.formatAnnouncement(
-                        template = "जान, {caller_name} का फ़ोन आ रहा है।",
+                        template = "बॉस, {caller_name} का फ़ोन आ रहा है।",
                         callerDisplayName = callerLabel,
                         phoneE164 = null
                     )

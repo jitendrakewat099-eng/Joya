@@ -55,7 +55,7 @@ fun PatternLockGateOverlay(
 ) {
     val context = LocalContext.current
     var padStatus by remember { mutableStateOf(PatternPadStatus.IDLE) }
-    var message by remember { mutableStateOf("जान, खोलने के लिए अपना पैटर्न बनाओ") }
+    var message by remember { mutableStateOf("बॉस, खोलने के लिए अपना पैटर्न बनाओ") }
 
     val voiceLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -65,7 +65,7 @@ fun PatternLockGateOverlay(
             val unlocked = matches.any { JoyaPatternLockStore.unlockWithVoice(context, it) }
             if (unlocked) {
                 padStatus = PatternPadStatus.SUCCESS
-                message = "खुल गया जान!"
+                message = "खुल गया बॉस!"
             } else {
                 padStatus = PatternPadStatus.ERROR
                 message = "बोलकर अनलॉक मैच नहीं हुआ — पैटर्न बनाओ या फिर बोलो।"
@@ -137,10 +137,10 @@ fun PatternLockGateOverlay(
                 onPatternComplete = { nodes ->
                     if (JoyaPatternLockStore.verifyPattern(context, nodes)) {
                         padStatus = PatternPadStatus.SUCCESS
-                        message = "खुल गया जान!"
+                        message = "खुल गया बॉस!"
                     } else {
                         padStatus = PatternPadStatus.ERROR
-                        message = "गलत पैटर्न — फिर से कोशिश करो जान"
+                        message = "गलत पैटर्न — फिर से कोशिश करो बॉस"
                     }
                 },
                 modifier = Modifier

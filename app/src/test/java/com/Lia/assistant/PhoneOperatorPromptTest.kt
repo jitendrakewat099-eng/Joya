@@ -35,7 +35,7 @@ class PhoneOperatorPromptTest {
             personality = Personality.FRIENDLY,
             language = LanguagePreference.HINDI
         )
-        assertTrue(prompt.contains("हाँ जान, बोलो मैं सुन रही हूँ! आज क्या काम करना है?"))
+        assertTrue(prompt.contains("हाँ बॉस, बोलो मैं सुन रही हूँ! आज क्या काम करना है?"))
         assertTrue(prompt.contains("कॉपी-पेस्ट"))
         assertTrue(prompt.contains("Make.com, n8n, ElevenLabs, Vapi"))
         assertTrue(prompt.contains("बिना कोडिंग"))

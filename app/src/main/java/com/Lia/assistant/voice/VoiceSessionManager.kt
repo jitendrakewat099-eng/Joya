@@ -99,6 +99,9 @@ object VoiceSessionManager {
     private val _lastError = MutableStateFlow<String?>(null)
     val lastError: StateFlow<String?> = _lastError.asStateFlow()
 
+    private val _activeLiveModel = MutableStateFlow(GeminiLiveClient.MODEL)
+    val activeLiveModel: StateFlow<String> = _activeLiveModel.asStateFlow()
+
     private val _currentPersonality = MutableStateFlow(Personality.GF_MODE)
     val currentPersonality: StateFlow<Personality> = _currentPersonality.asStateFlow()
 
@@ -266,7 +269,7 @@ object VoiceSessionManager {
             _lastError.value = "Add your Gemini API key in Settings first."
             _statusText.value = "Gemini API key needed"
             if (!QuietModeController.isSilencedNow()) {
-                LocalTtsFallback.speak(ctx, "जान, Settings में Gemini API key जोड़ दो या अपडेट कर दो, अभी चाबी नहीं मिली।")
+                LocalTtsFallback.speak(ctx, "बॉस, Settings में Gemini API key जोड़ दो या अपडेट कर दो, अभी चाबी नहीं मिली।")
             }
             return
         }
@@ -332,7 +335,7 @@ object VoiceSessionManager {
         IncomingCallAnnouncer.start(ctx) { callerLabel ->
             if (QuietModeController.isSilencedNow()) return@start
             val announcement = ZoyaCallHelper.formatAnnouncement(
-                template = "जान, {caller_name} का फ़ोन आ रहा है।",
+                template = "बॉस, {caller_name} का फ़ोन आ रहा है।",
                 callerDisplayName = callerLabel,
                 phoneE164 = null
             )
@@ -551,6 +554,7 @@ object VoiceSessionManager {
             val chosenModel = GeminiLiveClient.LIVE_MODEL_CHAIN[
                 activeLiveModelIndex.coerceIn(0, GeminiLiveClient.LIVE_MODEL_CHAIN.lastIndex)
             ]
+            _activeLiveModel.value = chosenModel
             val handleToUse = if (isResuming && useSessionExtensions) sessionResumptionHandle else null
             currentAttemptUsedHandle = !handleToUse.isNullOrBlank()
             val client = GeminiLiveClient(
@@ -620,7 +624,7 @@ object VoiceSessionManager {
                             _state.value = NovaOrbState.ERROR
                             _statusText.value = "Microphone unavailable"
                             if (!QuietModeController.isSilencedNow()) {
-                                LocalTtsFallback.speak(ctx, "जान, माइक चालू नहीं हो पा रहा है — कृपया माइक्रोफ़ोन अनुमति चेक करो।")
+                                LocalTtsFallback.speak(ctx, "बॉस, माइक चालू नहीं हो पा रहा है — कृपया माइक्रोफ़ोन अनुमति चेक करो।")
                             }
                         }
                     }
@@ -649,13 +653,13 @@ object VoiceSessionManager {
                 pendingTapGreeting = false
                 lastLiveActivityMs = System.currentTimeMillis()
                 liveClient?.sendClientTextTurn(
-                    "User just called you by wake word to start a live chat. Greet warmly and briefly in sweet feminine Hindi right now: \"हाँ जान, बोलो मैं सुन रही हूँ! आज क्या काम करना है?\""
+                    "User just called you by wake word to start a live chat. Greet warmly and briefly in sweet feminine Hindi right now: \"हाँ बॉस, बोलो मैं सुन रही हूँ! आज क्या काम करना है?\""
                 )
             } else if (greetTap) {
                 pendingTapGreeting = false
                 lastLiveActivityMs = System.currentTimeMillis()
                 liveClient?.sendClientTextTurn(
-                    "User just tapped Talk to start a live chat. Greet warmly and briefly in sweet feminine Hindi right now: \"हाँ जान, बोलो मैं सुन रही हूँ!\""
+                    "User just tapped Talk to start a live chat. Greet warmly and briefly in sweet feminine Hindi right now: \"हाँ बॉस, बोलो मैं सुन रही हूँ!\""
                 )
             }
             startLiveCameraIfAllowed(ctx)
@@ -1187,7 +1191,7 @@ object VoiceSessionManager {
             if (isAuthIssue) {
                 if (!authErrorSpokenThisSession && !QuietModeController.isSilencedNow()) {
                     authErrorSpokenThisSession = true
-                    LocalTtsFallback.speak(ctx, "जान, Gemini API key जुड़ी नहीं है या गलत है। Settings में जाकर ठीक कर दो।")
+                    LocalTtsFallback.speak(ctx, "बॉस, Gemini API key जुड़ी नहीं है या गलत है। Settings में जाकर ठीक कर दो।")
                 }
                 _state.value = NovaOrbState.ERROR
                 _statusText.value = message
@@ -1198,8 +1202,32 @@ object VoiceSessionManager {
                 val fallbackMsg = "नेटवर्क कमज़ोर है। ऑफ़लाइन कमांड चल रहे हैं, कनेक्शन अपने आप जुड़ जाएगा।"
                 LocalTtsFallback.speak(ctx, fallbackMsg)
             }
-            val isRateLimited = message.contains("429")
-            scheduleReconnect(ctx, immediate = !isRateLimited && reconnectAttempts == 0)
+            val isRateLimited = message.contains("429") || message.contains("quota", ignoreCase = true) ||
+                message.contains("rate limit", ignoreCase = true)
+            val isModelUnavailable = message.contains("404") ||
+                message.contains("unavailable", ignoreCase = true)
+            val isServerOrTimeout = message.contains("500") || message.contains("502") ||
+                message.contains("503") || message.contains("504") ||
+                message.contains("timeout", ignoreCase = true) ||
+                message.contains("deadline", ignoreCase = true)
+            if (isRateLimited) {
+                val rawKeys = ApiKeyStore.getKey(ctx)
+                val activeKey = com.Lia.assistant.data.ApiBudgetManager.selectHealthyKeys(rawKeys).firstOrNull()
+                    ?: rawKeys
+                com.Lia.assistant.data.ApiBudgetManager.markKeyError(activeKey, 429)
+            }
+            if (isRateLimited || isModelUnavailable || isServerOrTimeout || reconnectAttempts >= 1) {
+                val code = when {
+                    isRateLimited -> 429
+                    isModelUnavailable -> 404
+                    isServerOrTimeout -> 503
+                    else -> 0
+                }
+                rotateToNextLiveModel(code, message)
+                scheduleReconnect(ctx, immediate = true)
+            } else {
+                scheduleReconnect(ctx, immediate = reconnectAttempts == 0)
+            }
         }
 
         override fun onClosed() {
@@ -1246,7 +1274,7 @@ object VoiceSessionManager {
             useSessionExtensions = true
             includeToolsInSetup = true
             rejectedModelsThisBurst++
-            activeLiveModelIndex = (activeLiveModelIndex + 1) % GeminiLiveClient.LIVE_MODEL_CHAIN.size
+            rotateToNextLiveModel(code, reason)
             if (rejectedModelsThisBurst < GeminiLiveClient.LIVE_MODEL_CHAIN.size) {
                 // Try the next live model immediately without stalling the user.
                 scheduleReconnect(ctx, immediate = true)
@@ -1255,11 +1283,32 @@ object VoiceSessionManager {
                 _lastError.value = reason
                 if (!modelsFailedSpokenThisSession && !QuietModeController.isSilencedNow()) {
                     modelsFailedSpokenThisSession = true
-                    LocalTtsFallback.speak(ctx, "जान, अभी लाइव आवाज़ वाला मॉडल नहीं जुड़ पा रहा है। मैं फिर से कोशिश कर रही हूँ।")
+                    LocalTtsFallback.speak(ctx, "बॉस, अभी सभी लाइव मॉडल व्यस्त हैं। मैं एक-एक करके दोबारा जोड़ रही हूँ।")
                 }
                 scheduleReconnect(ctx, immediate = false)
             }
         }
+    }
+
+    fun switchLiveModelNow(context: Context): String {
+        val nextModel = rotateToNextLiveModel(503, "manual_switch")
+        if (_isActive.value) {
+            liveClient?.forceClose()
+            scheduleReconnect(context.applicationContext, immediate = true)
+        }
+        return nextModel
+    }
+
+    private fun rotateToNextLiveModel(code: Int, reason: String): String {
+        val chain = GeminiLiveClient.LIVE_MODEL_CHAIN
+        val safeCurrent = activeLiveModelIndex.coerceIn(0, chain.lastIndex)
+        val failedModel = chain[safeCurrent]
+        GeminiLiveClient.markLiveModelCooldown(failedModel, code, reason)
+        val nextIdx = GeminiLiveClient.selectNextLiveModelIndex(safeCurrent)
+        activeLiveModelIndex = nextIdx
+        val nextModel = chain[nextIdx]
+        _activeLiveModel.value = nextModel
+        return nextModel
     }
 
     private fun preserveUnansweredTurn() {
@@ -1327,7 +1376,10 @@ object VoiceSessionManager {
                     _state.value = NovaOrbState.CONNECTING
                     _statusText.value = "Connecting..."
                 }
-                val backoffMs = if (immediate && NetworkResilience.isOnline(ctx)) {
+                val cooldownWaitMs = GeminiLiveClient.soonestLiveCooldownWaitMs()
+                val backoffMs = if (cooldownWaitMs > 0L && !immediate) {
+                    cooldownWaitMs
+                } else if (immediate && NetworkResilience.isOnline(ctx)) {
                     0L
                 } else if (reconnectAttempts <= MAX_FAST_RECONNECT_ATTEMPTS) {
                     NetworkResilience.exponentialBackoffMs(
@@ -1336,7 +1388,7 @@ object VoiceSessionManager {
                         maxMs = 4_000L
                     )
                 } else {
-                    4_000L
+                    2_000L
                 }
                 reconnectJob = scope.launch {
                     try {
@@ -1456,6 +1508,7 @@ object VoiceSessionManager {
                     preserveUnansweredTurn()
                     if (isStalledConnect) {
                         client?.forceClose()
+                        rotateToNextLiveModel(504, "timeout")
                     }
                     scheduleReconnect(ctx, immediate = !lowBwNow)
                 }
@@ -1805,6 +1858,9 @@ object VoiceSessionManager {
         authErrorSpokenThisSession = false
         modelsFailedSpokenThisSession = false
         rejectedModelsThisBurst = 0
+        activeLiveModelIndex = 0
+        _activeLiveModel.value = GeminiLiveClient.MODEL
+        GeminiLiveClient.clearLiveCooldowns()
         offlineNotifiedThisDrop = false
         thermalThrottled = false
         audioFocusLostByOtherApp = false
