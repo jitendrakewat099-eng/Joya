@@ -22,13 +22,8 @@ object ActionExecutor {
     suspend fun execute(context: Context, name: String, args: JSONObject): JSONObject {
         return when (name) {
             "open_app" -> {
-                val query = args.optString("app_name").trim()
-                if (query.isEmpty()) JSONObject().put("error", "missing_app_name")
-                else when (val res = AppLauncher.launch(context, query)) {
-                    is AppLauncher.Result.Launched -> JSONObject().put("result", "opened").put("app", res.label)
-                    is AppLauncher.Result.NotFound -> JSONObject().put("result", "app_not_found").put("query", res.query)
-                    is AppLauncher.Result.Failed -> JSONObject().put("error", res.reason)
-                }
+                val target = args.optString("packageName").ifBlank { args.optString("app_name") }.trim()
+                ToolExecutionEngine.openApp(context, target)
             }
 
             "call_contact" -> {
@@ -236,6 +231,13 @@ object ActionExecutor {
             "check_app_action_safety" -> CommonToolHandlers.checkAppActionSafety(args)
             "manage_app_control_settings" -> CommonToolHandlers.manageAppControlSettings(context, args)
             "open_media_or_draft_email" -> CommonToolHandlers.openMediaOrDraftEmail(context, args)
+            "search_and_call_contact" -> ToolExecutionEngine.searchAndCallContact(context, args.optString("contactName"))
+            "send_gmail" -> ToolExecutionEngine.sendGmail(
+                context = context,
+                recipientEmail = args.optString("recipientEmail"),
+                subject = args.optString("subject"),
+                body = args.optString("body")
+            )
             "get_network_health" -> com.Lia.assistant.core.NetworkAndTouchToolHandlers.getNetworkHealth(context, args)
             "manage_network_memory" -> com.Lia.assistant.core.NetworkAndTouchToolHandlers.manageNetworkMemory(context, args)
             "control_screen_touch" -> DirectTouchController.execute(context, args)

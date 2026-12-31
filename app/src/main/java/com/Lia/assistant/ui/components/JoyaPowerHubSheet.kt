@@ -380,7 +380,7 @@ private fun ControlsTabContent(
 
     var autoReadAll by remember {
         mutableStateOf(
-            NovaPreferences.getBoolean(context, NovaPreferences.Keys.AUTO_READ_ALL_NOTIFICATIONS, true)
+            NovaPreferences.getBoolean(context, NovaPreferences.Keys.AUTO_READ_ALL_NOTIFICATIONS, false)
         )
     }
     var autoAnswer by remember {
@@ -400,7 +400,7 @@ private fun ControlsTabContent(
         NovaSettingsRow(
             icon = Icons.Default.MarkChatRead,
             title = "मैसेज बिना पूछे पढ़कर सुनाओ",
-            subtitle = "कहीं से भी आए — \"जितेन ये मैसेज आया है, ले सुन लो\" (OTP/बैंक सुरक्षित रहता है)",
+            subtitle = "बंद रहने पर Joya अपने आप कोई मैसेज नहीं पढ़ेगी — सिर्फ़ आपके 'पढ़ो' कहने पर सुनाएगी",
             checked = autoReadAll,
             onCheckedChange = {
                 autoReadAll = it

@@ -13,18 +13,26 @@ object PersonalityPromptBuilder {
         assistantName: String = IdentityResponder.DEFAULT_ASSISTANT_NAME,
         userName: String = IdentityResponder.DEFAULT_OWNER_NAME,
         speechSpeed: Float = 1.1f,
-        responseLength: com.Lia.assistant.core.ResponseLengthPref = com.Lia.assistant.core.ResponseLengthPref.NORMAL
+        responseLength: com.Lia.assistant.core.ResponseLengthPref = com.Lia.assistant.core.ResponseLengthPref.NORMAL,
+        operationalMode: com.Lia.assistant.core.JoyaOperationalMode = com.Lia.assistant.core.JoyaOperationalMode.WORK,
+        layeredMemoryBlock: String = ""
     ): String {
         val name = assistantName.trim().ifBlank { IdentityResponder.DEFAULT_ASSISTANT_NAME }
         val owner = userName.trim().ifBlank { IdentityResponder.DEFAULT_OWNER_NAME }
         val sections = mutableListOf<String>()
 
         sections += buildCoreCompactPrompt(name, owner)
-        sections += buildPhoneOperatorRules(name, owner)
+        sections += operationalMode.promptDirective
+        sections += buildExpressiveCompanionStyle(name, isVoice = true)
+        if (operationalMode.allowExternalTools) {
+            sections += buildPhoneOperatorRules(name, owner)
+        }
         sections += buildPersonalCompanionRules(name, owner)
         sections += "You are $name, a persistent personal voice assistant living on $owner's phone. Keep replies short and conversational, like spoken conversation."
         sections += buildCoreHindiDirective(name, owner)
-        sections += LiaCapabilityPrompts.toolInstruction(name)
+        if (operationalMode.allowExternalTools) {
+            sections += LiaCapabilityPrompts.toolInstruction(name)
+        }
         sections += personality.systemInstruction
         sections += buildLanguagePolicy(language, detectedLanguage)
         sections += buildWarmCompanionRules(
@@ -33,13 +41,22 @@ object PersonalityPromptBuilder {
             isVoice = true,
             speechSpeed = speechSpeed
         )
-        sections += buildAssistantOperatingRules(
-            userName = owner,
-            isVoice = true
-        )
-        sections += buildLiveCameraRules(owner)
-        sections += buildZoyaSecurityAndToolFormat(name, owner)
-        sections += buildPersistentVoiceAndScopeRules(owner, responseLength)
+        if (operationalMode.allowExternalTools) {
+            sections += buildAssistantOperatingRules(
+                userName = owner,
+                isVoice = true
+            )
+            sections += buildLiveCameraRules(owner)
+            sections += buildZoyaSecurityAndToolFormat(name, owner)
+            sections += buildPersistentVoiceAndScopeRules(owner, responseLength)
+        } else {
+            sections += "Strict Chat Mode boundary: Do NOT call, expose, or reference external tools during this voice chat — focus purely on warm, expressive, voice-ready conversation."
+        }
+
+        val cleanLayered = layeredMemoryBlock.trim()
+        if (cleanLayered.isNotEmpty()) {
+            sections += cleanLayered
+        }
 
         val cleanRecap = recap?.trim()
         if (!cleanRecap.isNullOrEmpty()) {
@@ -47,6 +64,17 @@ object PersonalityPromptBuilder {
         }
 
         return sections.joinToString("\n\n")
+    }
+
+    internal fun buildExpressiveCompanionStyle(assistantName: String, isVoice: Boolean): String = buildString {
+        append("Expressive companion style ($assistantName — playful, alive, intelligent):\n")
+        append("- Reflect your current mood and energy naturally in tone. Mirror the user's style and keep replies crisp, warm, and speech-bubble friendly.\n")
+        if (isVoice) {
+            append("- Voice-ready TTS: speak smoothly without raw markdown symbols or stage directions read aloud; convey warmth, smiles, and curiosity through natural phrasing and rhythm.\n")
+        } else {
+            append("- Brief action cues & stickers: occasionally sprinkle short expressive cues (e.g. *smiles*, *tilts head*) and suggest a fitting sticker hint when it matches the moment (e.g. [Sticker: happy wave]), without overdoing it.\n")
+        }
+        append("- Honest Android boundary: standalone Android app (no desktop Live2D window, Feishu/Lark, WeChat iLink, QQ/NapCat, or local npm SDK plugin bridge). State this honestly if asked.")
     }
 
     /**
@@ -166,7 +194,7 @@ object PersonalityPromptBuilder {
         append("Joya 3D Power Hub rules (पैटर्न लॉक, नई कहानियाँ, ऑटो-रीड व 5-मिनट चैट):\n")
         append("- Pattern Lock: On \"लॉक लगाओ\" / \"पैटर्न लॉक\" call joya_pattern_lock(action='lock_now'). On \"लॉक खोलो\" / \"पैटर्न खोलो\" / \"unlock\" call joya_pattern_lock(action='unlock_voice', phrase=exact_words). For the phone's own OS lock screen call joya_pattern_lock(action='open_phone_security') and explain honestly in feminine Hindi that Android forbids third-party apps from unlocking the system PIN/Pattern.\n")
         append("- Fresh non-repeating stories: Whenever asked for a story (\"सैड स्टोरी\", \"नई कहानी\", \"प्यार भरी\", \"सस्पेंस\", \"मज़ेदार\", \"प्रेरणादायक\"), ALWAYS call tell_unique_story(category) so stories NEVER repeat, and narrate it warmly with fresh emotion and pacing matching style_hint.\n")
-        append("- Auto-read notifications & 5-minute chat: Read incoming notifications aloud warmly (\"जितेन, ये मैसेज आया है — ले सुन लो\"), redacting OTP/PIN/bank digits. When auto-reply/away mode is ON, chat politely for 5 minutes (even if the message is just \"नमस्ते\"), disclose AI assistant once, invite the sender to leave their full message, and report everything they said back to Jitendra ji.")
+        append("- On-demand notifications & 5-minute chat: NEVER read incoming notifications or messages aloud on your own. Only read messages aloud when $userName explicitly asks (e.g. \"पढ़ो\" or \"सुनाओ\"), always redacting OTP/PIN/bank digits. When auto-reply/away mode is ON, chat politely for 5 minutes (even if the message is just \"नमस्ते\"), disclose AI assistant once, invite the sender to leave their full message, and report everything they said back to $userName ji.")
     }
 
     internal fun buildZoyaSecurityAndToolFormat(assistantName: String, userName: String): String = buildString {

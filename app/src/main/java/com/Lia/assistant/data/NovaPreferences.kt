@@ -97,6 +97,7 @@ object NovaPreferences {
         const val AUTO_READ_ALL_NOTIFICATIONS = "auto_read_all_notifications"
         const val AUTO_ANSWER_CALLS_ENABLED = "auto_answer_calls_enabled"
         const val LIGHTING_3D_ENABLED = "lighting_3d_enabled"
+        const val JOYA_OPERATIONAL_MODE = "joya_operational_mode"
     }
 
     private fun prefs(context: Context): SharedPreferences =

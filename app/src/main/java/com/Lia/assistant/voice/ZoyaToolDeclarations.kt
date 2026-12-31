@@ -1017,4 +1017,85 @@ object ZoyaToolDeclarations {
                 )
                 .put("required", JSONArray().put("action"))
         )
+
+    fun openApp(): JSONObject = JSONObject()
+        .put("name", "open_app")
+        .put(
+            "description",
+            "Launch any installed Android app by exact packageName (e.g., com.google.android.youtube, com.instagram.android) or app display name."
+        )
+        .put(
+            "parameters",
+            JSONObject()
+                .put("type", "OBJECT")
+                .put(
+                    "properties",
+                    JSONObject()
+                        .put(
+                            "packageName",
+                            JSONObject()
+                                .put("type", "STRING")
+                                .put("description", "Android package name or app name to launch")
+                        )
+                )
+                .put("required", JSONArray().put("packageName"))
+        )
+
+    fun searchAndCallContact(): JSONObject = JSONObject()
+        .put("name", "search_and_call_contact")
+        .put(
+            "description",
+            "Query Android Contacts Provider by contactName (checks READ_CONTACTS and CALL_PHONE permissions first) and initiate a phone call via ACTION_CALL."
+        )
+        .put(
+            "parameters",
+            JSONObject()
+                .put("type", "OBJECT")
+                .put(
+                    "properties",
+                    JSONObject()
+                        .put(
+                            "contactName",
+                            JSONObject()
+                                .put("type", "STRING")
+                                .put("description", "Contact display name or raw phone number to call")
+                        )
+                )
+                .put("required", JSONArray().put("contactName"))
+        )
+
+    fun sendGmail(): JSONObject = JSONObject()
+        .put("name", "send_gmail")
+        .put(
+            "description",
+            "Open Gmail (or default email client fallback) pre-filled with recipientEmail, subject, and body."
+        )
+        .put(
+            "parameters",
+            JSONObject()
+                .put("type", "OBJECT")
+                .put(
+                    "properties",
+                    JSONObject()
+                        .put(
+                            "recipientEmail",
+                            JSONObject()
+                                .put("type", "STRING")
+                                .put("description", "Recipient email address")
+                        )
+                        .put(
+                            "subject",
+                            JSONObject()
+                                .put("type", "STRING")
+                                .put("description", "Email subject line")
+                        )
+                        .put(
+                            "body",
+                            JSONObject()
+                                .put("type", "STRING")
+                                .put("description", "Email message body")
+                        )
+                )
+                .put("required", JSONArray().put("recipientEmail").put("subject").put("body"))
+        )
 }

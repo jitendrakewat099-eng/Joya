@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -62,6 +63,7 @@ private fun iconForPersonality(p: Personality): ImageVector = when (p) {
     Personality.DEVELOPER -> Icons.Default.Code
     Personality.HUNGRY -> Icons.Default.Restaurant
     Personality.NAUTANKI -> Icons.Default.TheaterComedy
+    Personality.SASSY_ZOYA -> Icons.Default.Bolt
 }
 
 @Composable

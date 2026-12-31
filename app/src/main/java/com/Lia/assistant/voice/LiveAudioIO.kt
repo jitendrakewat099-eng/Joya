@@ -1,14 +1,18 @@
 package com.Lia.assistant.voice
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.AutomaticGainControl
 import android.media.audiofx.NoiseSuppressor
+import android.os.Build
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlin.math.max
@@ -16,13 +20,18 @@ import kotlin.math.sqrt
 
 class LiveAudioIO(
     private val onMicChunk: (ByteArray) -> Unit,
-    private val onMicAmplitude: (Float) -> Unit
+    private val onMicAmplitude: (Float) -> Unit,
+    private val context: Context? = null
 ) {
     companion object {
         const val MIC_SAMPLE_RATE = 16_000
         const val PLAYBACK_SAMPLE_RATE = 24_000
         const val MIC_CHUNK_BYTES = 2048
         const val SPEECH_CLARITY_GAIN = 1.22f
+        /** RMS threshold above which nearby user speech breaks through while speaker echo stays muted. */
+        const val ECHO_GATE_THRESHOLD_RMS = 0.045f
+        /** Keep echo gate engaged briefly after playback drains to block trailing speaker reverb. */
+        const val ECHO_GATE_TAIL_MS = 300L
         private const val MAX_PLAYBACK_QUEUE_CHUNKS = 400
         private const val MAX_CONSECUTIVE_MIC_ERRORS = 8
         private const val LOW_BW_BATCH_COUNT = 3
@@ -30,6 +39,22 @@ class LiveAudioIO(
         private const val LOW_BW_KEEPALIVE_MS = 650L
         private const val LOW_BW_PREBUFFER_CHUNKS = 3
         private const val LOW_BW_PREBUFFER_MAX_WAIT_MS = 300L
+
+        /**
+         * Returns true when a captured mic frame should be forwarded as real audio
+         * rather than replaced with silence to suppress speaker echo.
+         */
+        fun shouldForwardMicFrame(
+            rmsLevel: Float,
+            nowMs: Long,
+            lastPlaybackMs: Long,
+            hasQueuedAudio: Boolean,
+            thresholdRms: Float = ECHO_GATE_THRESHOLD_RMS,
+            tailMs: Long = ECHO_GATE_TAIL_MS
+        ): Boolean {
+            val isEchoWindow = hasQueuedAudio || (lastPlaybackMs > 0L && (nowMs - lastPlaybackMs) <= tailMs)
+            return !isEchoWindow || rmsLevel >= thresholdRms
+        }
 
         /**
          * Applies gentle gain with soft clamping so spoken output sounds louder and clearer without clipping.
@@ -94,10 +119,53 @@ class LiveAudioIO(
     @Volatile
     private var volume = 1.0f
 
+    @Volatile
+    private var lastPlaybackMs = 0L
+
+    private var savedAudioMode: Int? = null
+
+    @Suppress("DEPRECATION")
+    private fun enterCommunicationMode() {
+        val ctx = context?.applicationContext ?: return
+        if (savedAudioMode != null) return
+        val am = ctx.getSystemService(AudioManager::class.java) ?: return
+        runCatching {
+            savedAudioMode = am.mode
+            am.mode = AudioManager.MODE_IN_COMMUNICATION
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val speaker = am.availableCommunicationDevices.firstOrNull {
+                    it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+                }
+                if (speaker != null) {
+                    am.setCommunicationDevice(speaker)
+                }
+            } else {
+                am.isSpeakerphoneOn = true
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun restoreAudioMode() {
+        val ctx = context?.applicationContext ?: return
+        val previous = savedAudioMode ?: return
+        savedAudioMode = null
+        val am = ctx.getSystemService(AudioManager::class.java) ?: return
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                am.clearCommunicationDevice()
+            } else {
+                am.isSpeakerphoneOn = false
+            }
+            am.mode = previous
+        }
+    }
+
     @SuppressLint("MissingPermission")
     fun startMic(): Boolean {
         if (recording && isMicHealthy) return true
         if (recording && !isMicHealthy) stopMic()
+        enterCommunicationMode()
 
         val minBuf = AudioRecord.getMinBufferSize(
             MIC_SAMPLE_RATE,
@@ -107,9 +175,10 @@ class LiveAudioIO(
         if (minBuf <= 0) return false
         val bufferSize = max(minBuf * 2, 8192)
 
+        // Prioritize VOICE_COMMUNICATION so hardware AcousticEchoCanceler references speaker playback.
         val candidateSources = intArrayOf(
-            MediaRecorder.AudioSource.VOICE_RECOGNITION,
             MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+            MediaRecorder.AudioSource.VOICE_RECOGNITION,
             MediaRecorder.AudioSource.MIC
         )
         var recorder: AudioRecord? = null
@@ -175,22 +244,30 @@ class LiveAudioIO(
                     val level = rms(chunk, read)
                     onMicAmplitude(level)
 
+                    val now = System.currentTimeMillis()
+                    val passRealAudio = shouldForwardMicFrame(
+                        rmsLevel = level,
+                        nowMs = now,
+                        lastPlaybackMs = lastPlaybackMs,
+                        hasQueuedAudio = playbackQueue.isNotEmpty()
+                    )
+                    val gatedChunk = if (passRealAudio) chunk else ByteArray(read)
+
                     if (!lowBandwidthMode) {
                         if (batchCount > 0) {
                             onMicChunk(batch.toByteArray())
                             batch.reset()
                             batchCount = 0
                         }
-                        onMicChunk(chunk)
-                        lastSentMs = System.currentTimeMillis()
+                        onMicChunk(gatedChunk)
+                        lastSentMs = now
                     } else {
-                        val now = System.currentTimeMillis()
-                        val isQuiet = level < LOW_BW_SILENCE_RMS
+                        val isQuiet = !passRealAudio || level < LOW_BW_SILENCE_RMS
                         if (isQuiet && batchCount == 0 && (now - lastSentMs) < LOW_BW_KEEPALIVE_MS) {
                             // Save upstream bandwidth during silence on 1-2 bar connections.
                             continue
                         }
-                        batch.write(chunk, 0, chunk.size)
+                        batch.write(gatedChunk, 0, gatedChunk.size)
                         batchCount++
                         if (batchCount >= LOW_BW_BATCH_COUNT || (isQuiet && (now - lastSentMs) >= LOW_BW_KEEPALIVE_MS)) {
                             onMicChunk(batch.toByteArray())
@@ -266,7 +343,9 @@ class LiveAudioIO(
                         runCatching { track.play() }
                     }
                     runCatching {
+                        lastPlaybackMs = System.currentTimeMillis()
                         track.write(chunk, 0, chunk.size, AudioTrack.WRITE_BLOCKING)
+                        lastPlaybackMs = System.currentTimeMillis()
                     }
                 }
             }
@@ -293,7 +372,7 @@ class LiveAudioIO(
             AudioTrack.Builder()
                 .setAudioAttributes(
                     AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
                         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                         .build()
                 )
@@ -361,5 +440,6 @@ class LiveAudioIO(
             runCatching { audioTrack?.release() }
             audioTrack = null
         }
+        restoreAudioMode()
     }
 }

@@ -356,7 +356,12 @@ object VoiceSessionManager {
         messageAlertJob?.cancel()
         messageAlertJob = scope.launch {
             IncomingMessageEventBus.alerts.collect { alert ->
-                if (!_isActive.value || QuietModeController.isSilencedNow()) return@collect
+                val autoReadOn = NovaPreferences.getBoolean(
+                    ctx,
+                    NovaPreferences.Keys.AUTO_READ_ALL_NOTIFICATIONS,
+                    false
+                )
+                if (!autoReadOn || !_isActive.value || QuietModeController.isSilencedNow()) return@collect
                 val ownerRaw = NovaPreferences.getString(
                     ctx,
                     NovaPreferences.Keys.USER_NAME,
@@ -378,6 +383,7 @@ object VoiceSessionManager {
         val baseVolume = NovaPreferences.getFloat(ctx, NovaPreferences.Keys.VOICE_VOLUME, 1.0f)
         val volume = effectiveVolume(ctx, baseVolume)
         audioIO = LiveAudioIO(
+            context = ctx.applicationContext,
             onMicChunk = { chunk ->
                 val client = liveClient
                 if (_isActive.value && !_muted.value && !EchoGuard.isMicMuted() && client != null && client.isConnected) {
@@ -534,6 +540,12 @@ object VoiceSessionManager {
                 cameraHint
             ).joinToString("\n").takeIf { it.isNotBlank() }
 
+            val activeMode = com.Lia.assistant.core.JoyaModeStore.mode.value
+            val layeredMemoryBlock = com.Lia.assistant.core.LayeredMemoryStore.buildPromptContext(
+                l1Summary = com.Lia.assistant.core.LayeredMemoryStore.loadL1(ctx),
+                entries = com.Lia.assistant.core.LayeredMemoryStore.loadEntries(ctx),
+                query = resumeNote.orEmpty()
+            )
             val responseLength = ResponseLengthPref.fromStored(
                 NovaPreferences.getString(ctx, NovaPreferences.Keys.RESPONSE_LENGTH_PREF, "NORMAL")
             )
@@ -545,7 +557,9 @@ object VoiceSessionManager {
                 assistantName = assistantName,
                 userName = userName,
                 speechSpeed = speechSpeed,
-                responseLength = responseLength
+                responseLength = responseLength,
+                operationalMode = activeMode,
+                layeredMemoryBlock = layeredMemoryBlock
             )
 
             val apiKeyRaw = ApiKeyStore.getKey(ctx)
@@ -569,7 +583,7 @@ object VoiceSessionManager {
                 lowBandwidth = lowBw,
                 resumptionHandle = handleToUse,
                 enableSessionExtensions = useSessionExtensions,
-                includeTools = includeToolsInSetup
+                includeTools = includeToolsInSetup && activeMode.allowExternalTools
             )
         }
     }

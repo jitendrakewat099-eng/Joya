@@ -28,19 +28,19 @@ class GeminiLiveClientTest {
     }
 
     @Test
-    fun primaryModelIsLive1WithAllFallbacksAndExcludes31Live() {
+    fun primaryModelIsLive1WithAllFallbacksIncluding31Preview() {
         assertEquals("models/gemini-live-1", GeminiLiveClient.MODEL)
         assertEquals(
             listOf(
                 "models/gemini-live-1",
                 "models/gemini-live-duplex-1",
                 "models/gemini-4-live",
-                "models/gemini-2.5-flash-native-audio-preview-12-2025"
+                "models/gemini-2.5-flash-native-audio-preview-12-2025",
+                "models/gemini-3.1-flash-live-preview"
             ),
             GeminiLiveClient.LIVE_MODEL_CHAIN
         )
         assertFalse(GeminiLiveClient.MODEL.contains("3.1"))
-        assertTrue(GeminiLiveClient.LIVE_MODEL_CHAIN.none { it.contains("3.1-flash-live") })
     }
 
     @Test
@@ -57,6 +57,12 @@ class GeminiLiveClientTest {
         GeminiLiveClient.markLiveModelCooldown("models/gemini-4-live", 429, "quota", nowMs = now - 30_000L)
         GeminiLiveClient.markLiveModelCooldown(
             "models/gemini-2.5-flash-native-audio-preview-12-2025",
+            503,
+            "unavailable",
+            nowMs = now
+        )
+        GeminiLiveClient.markLiveModelCooldown(
+            "models/gemini-3.1-flash-live-preview",
             503,
             "unavailable",
             nowMs = now

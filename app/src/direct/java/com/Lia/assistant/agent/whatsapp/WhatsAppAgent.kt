@@ -143,13 +143,11 @@ class LiaNotificationListenerService : NotificationListenerService() {
         val autoReadAll = com.Lia.assistant.data.NovaPreferences.getBoolean(
             this,
             com.Lia.assistant.data.NovaPreferences.Keys.AUTO_READ_ALL_NOTIFICATIONS,
-            true
+            false
         )
-        val shouldAnnounce = autoReadAll ||
-            category == AppCategory.CHAT ||
-            category == AppCategory.SOCIAL ||
-            appLabel == "Phone Call" ||
-            decision.alertOwnerNow
+        // Strict user preference: never read incoming messages/notifications aloud automatically
+        // unless the user explicitly enables AUTO_READ_ALL_NOTIFICATIONS in Power Hub.
+        val shouldAnnounce = autoReadAll
         val alert = IncomingMessageAlert(
             appLabel = appLabel,
             sender = title,
@@ -166,7 +164,7 @@ class LiaNotificationListenerService : NotificationListenerService() {
                 "critical_alert",
                 "${decision.riskLevel.labelHindi}: ${title.take(12)}",
                 holdMs = 6_000L,
-                playChime = true
+                playChime = false
             )
         }
 

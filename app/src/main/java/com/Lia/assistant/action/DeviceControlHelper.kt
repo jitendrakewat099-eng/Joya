@@ -280,6 +280,13 @@ object DeviceControlHelper {
         return runCatching {
             am.setStreamVolume(stream, target, 0)
             val pct = ((target * 100f) / max).toInt()
+            if (stream == AudioManager.STREAM_MUSIC) {
+                runCatching {
+                    val callMax = am.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL).coerceAtLeast(1)
+                    val callTarget = ((pct / 100f) * callMax).toInt().coerceIn(0, callMax)
+                    am.setStreamVolume(AudioManager.STREAM_VOICE_CALL, callTarget, 0)
+                }
+            }
             JSONObject()
                 .put("result", "changed")
                 .put("setting", label)

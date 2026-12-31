@@ -14,6 +14,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -78,9 +79,12 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import com.Lia.assistant.R
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -380,6 +384,7 @@ fun HomeScreen(
                 orbState = orbState,
                 amplitude = amplitude,
                 reducedMotion = reducedMotion,
+                ownerName = displayUserName,
                 modifier = Modifier.fillMaxSize()
             )
         }
@@ -802,6 +807,7 @@ private fun JoyaConstellationOrb(
     orbState: NovaOrbState,
     amplitude: Float,
     reducedMotion: Boolean,
+    ownerName: String,
     modifier: Modifier = Modifier
 ) {
     val colors = LocalNovaColors.current
@@ -832,133 +838,89 @@ private fun JoyaConstellationOrb(
         )
     }
 
-    val nodes = remember {
-        List(28) { i ->
-            val a = i * 2.39996f
-            val r = 0.16f + (i / 28f) * 0.68f
-            Offset(cos(a) * r, sin(a) * r)
-        }
-    }
+    Box(modifier = modifier, contentAlignment = Alignment.Center) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val cx = size.width / 2f
+            val cy = size.height / 2f
+            val minDim = size.minDimension
+            val sphereR = minDim * 0.315f
+            val ampBoost = (amplitude.coerceIn(0f, 1f)) * 10.dp.toPx()
 
-    Canvas(modifier = modifier) {
-        val cx = size.width / 2f
-        val cy = size.height / 2f
-        val minDim = size.minDimension
-        val sphereR = minDim * 0.305f
-        val ampBoost = (amplitude.coerceIn(0f, 1f)) * 10.dp.toPx()
-
-        // Outer soft radar circles
-        drawCircle(
-            color = haloColor.copy(alpha = 0.12f),
-            radius = minDim * 0.485f,
-            center = Offset(cx, cy),
-            style = Stroke(width = 1.dp.toPx())
-        )
-        drawCircle(
-            color = colors.accent.copy(alpha = 0.16f),
-            radius = minDim * 0.435f,
-            center = Offset(cx, cy),
-            style = Stroke(width = 1.dp.toPx())
-        )
-
-        // Concentric radial tick ring
-        val tickCount = 72
-        val innerTick = sphereR + 10.dp.toPx()
-        for (i in 0 until tickCount) {
-            val angleDeg = i * (360f / tickCount) + rotation * 0.15f
-            val rad = angleDeg * (PI / 180.0)
-            val isMajor = i % 3 == 0
-            val wave = ((sin((i * 0.45f) + rotation * 0.08f) + 1f) * 0.5f)
-            val len = (if (isMajor) 14.dp.toPx() else 8.dp.toPx()) + wave * 6.dp.toPx() + ampBoost * wave
-            val start = Offset(
-                cx + (cos(rad) * innerTick).toFloat(),
-                cy + (sin(rad) * innerTick).toFloat()
-            )
-            val end = Offset(
-                cx + (cos(rad) * (innerTick + len)).toFloat(),
-                cy + (sin(rad) * (innerTick + len)).toFloat()
-            )
-            drawLine(
-                color = haloColor.copy(alpha = if (isMajor) 0.55f else 0.30f),
-                start = start,
-                end = end,
-                strokeWidth = if (isMajor) 1.6.dp.toPx() else 1.dp.toPx(),
-                cap = StrokeCap.Round
-            )
-        }
-
-        // Glowing rose/blue halo around core sphere
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(
-                    haloColor.copy(alpha = 0.38f + pulse * 0.22f),
-                    haloColor.copy(alpha = 0.08f),
-                    Color.Transparent
-                ),
-                center = Offset(cx, cy),
-                radius = sphereR + 28.dp.toPx()
-            ),
-            radius = sphereR + 28.dp.toPx(),
-            center = Offset(cx, cy)
-        )
-
-        // Core obsidian sphere
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(Color(0xFF1A1014), Color(0xFF0A0608)),
-                center = Offset(cx - sphereR * 0.2f, cy - sphereR * 0.2f),
-                radius = sphereR * 1.15f
-            ),
-            radius = sphereR,
-            center = Offset(cx, cy)
-        )
-        drawCircle(
-            color = haloColor.copy(alpha = 0.85f),
-            radius = sphereR + 1.5.dp.toPx(),
-            center = Offset(cx, cy),
-            style = Stroke(width = 2.6.dp.toPx())
-        )
-
-        // Subtle orbital gold ellipses
-        drawOval(
-            color = Color(0xFFFFB86B).copy(alpha = 0.28f),
-            topLeft = Offset(cx - sphereR * 0.78f, cy - sphereR * 0.26f),
-            size = androidx.compose.ui.geometry.Size(sphereR * 1.56f, sphereR * 0.52f),
-            style = Stroke(width = 1.dp.toPx())
-        )
-
-        // Rotating golden neural constellation inside the core sphere
-        val rotRad = rotation * (PI / 180.0)
-        val c = cos(rotRad).toFloat()
-        val s = sin(rotRad).toFloat()
-        val pts = nodes.map { p ->
-            val rx = p.x * c - p.y * s
-            val ry = p.x * s + p.y * c
-            Offset(cx + rx * sphereR * 0.82f, cy + ry * sphereR * 0.82f)
-        }
-        for (i in pts.indices) {
-            for (j in i + 1 until pts.size) {
-                val dx = pts[i].x - pts[j].x
-                val dy = pts[i].y - pts[j].y
-                val distSq = dx * dx + dy * dy
-                val maxD = sphereR * 0.52f
-                if (distSq < maxD * maxD) {
-                    val alpha = (1f - distSq / (maxD * maxD)) * 0.48f
-                    drawLine(
-                        color = Color(0xFFFFB86B).copy(alpha = alpha),
-                        start = pts[i],
-                        end = pts[j],
-                        strokeWidth = 0.8.dp.toPx()
-                    )
-                }
-            }
-        }
-        pts.forEachIndexed { idx, p ->
+            // Outer soft radar circles
             drawCircle(
-                color = if (idx % 3 == 0) Color(0xFFFFE1A8) else Color(0xFFFFA958),
-                radius = (if (idx % 4 == 0) 2.2.dp else 1.4.dp).toPx(),
-                center = p
+                color = haloColor.copy(alpha = 0.14f),
+                radius = minDim * 0.485f,
+                center = Offset(cx, cy),
+                style = Stroke(width = 1.dp.toPx())
+            )
+            drawCircle(
+                color = colors.accent.copy(alpha = 0.18f),
+                radius = minDim * 0.435f,
+                center = Offset(cx, cy),
+                style = Stroke(width = 1.dp.toPx())
+            )
+
+            // Concentric radial tick ring
+            val tickCount = 72
+            val innerTick = sphereR + 10.dp.toPx()
+            for (i in 0 until tickCount) {
+                val angleDeg = i * (360f / tickCount) + rotation * 0.15f
+                val rad = angleDeg * (PI / 180.0)
+                val isMajor = i % 3 == 0
+                val wave = ((sin((i * 0.45f) + rotation * 0.08f) + 1f) * 0.5f)
+                val len = (if (isMajor) 14.dp.toPx() else 8.dp.toPx()) + wave * 6.dp.toPx() + ampBoost * wave
+                val start = Offset(
+                    cx + (cos(rad) * innerTick).toFloat(),
+                    cy + (sin(rad) * innerTick).toFloat()
+                )
+                val end = Offset(
+                    cx + (cos(rad) * (innerTick + len)).toFloat(),
+                    cy + (sin(rad) * (innerTick + len)).toFloat()
+                )
+                drawLine(
+                    color = haloColor.copy(alpha = if (isMajor) 0.58f else 0.32f),
+                    start = start,
+                    end = end,
+                    strokeWidth = if (isMajor) 1.6.dp.toPx() else 1.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+            }
+
+            // Glowing rose/blue halo around portrait
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        haloColor.copy(alpha = 0.42f + pulse * 0.22f),
+                        haloColor.copy(alpha = 0.10f),
+                        Color.Transparent
+                    ),
+                    center = Offset(cx, cy),
+                    radius = sphereR + 28.dp.toPx()
+                ),
+                radius = sphereR + 28.dp.toPx(),
+                center = Offset(cx, cy)
+            )
+
+            // Luminous rim ring framing the owner photo
+            drawCircle(
+                color = haloColor.copy(alpha = 0.90f),
+                radius = sphereR + 2.dp.toPx(),
+                center = Offset(cx, cy),
+                style = Stroke(width = 3.dp.toPx())
             )
         }
+
+        // Attached owner photo right on the outer/front HomeScreen
+        Image(
+            painter = painterResource(id = R.drawable.owner_jitendra),
+            contentDescription = if (ownerName.isNotBlank()) "$ownerName photo" else "Owner photo",
+            contentScale = ContentScale.Crop,
+            alignment = Alignment.Center,
+            modifier = Modifier
+                .size(182.dp)
+                .clip(CircleShape)
+                .border(2.dp, Color.White.copy(alpha = 0.72f), CircleShape)
+                .testTag("home_owner_photo")
+        )
     }
 }

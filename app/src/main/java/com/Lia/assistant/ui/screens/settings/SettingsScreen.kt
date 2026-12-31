@@ -250,10 +250,10 @@ fun SettingsScreen(
                         SettingsRowDivider()
                         SoftSettingsRow(
                             icon = Icons.Filled.Key,
-                            title = "Gemini API Key",
-                            subtitle = if (hasKey) "Saved locally · ${keyRemaining ?: "Active"}"
-                            else "Device par safely store hoti hai (3 days)",
-                            iconTint = if (hasKey) colors.success else colors.warning,
+                            title = "Server AI & Optional Key",
+                            subtitle = if (hasKey) "Server AI active · Optional Live key saved (${keyRemaining ?: "Active"})"
+                            else "Server AI active (no key on device) · Tap only for optional Live WS",
+                            iconTint = colors.success,
                             onClick = {
                                 keyDraft = ApiKeyStore.getKey(context)
                                 showKeyDialog = true
@@ -541,7 +541,7 @@ fun SettingsScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(NovaSpacing.sm)) {
                     Text(
-                        text = "Paste your personal Gemini API key. It stays in private device storage for 3 days (72 hours) and then clears automatically.",
+                        text = "Chat, Deep Research, and Website Forge keep the Gemini API strictly on the server via Firebase AI Logic + App Check (no key needed on your phone). Only paste a personal key below if you want to connect directly to the raw Gemini Live WebSocket (clears automatically after 3 days).",
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.textSecondary
                     )

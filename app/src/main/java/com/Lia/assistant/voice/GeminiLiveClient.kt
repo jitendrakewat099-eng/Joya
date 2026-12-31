@@ -22,7 +22,8 @@ class GeminiLiveClient(
             "models/gemini-live-1",
             "models/gemini-live-duplex-1",
             "models/gemini-4-live",
-            "models/gemini-2.5-flash-native-audio-preview-12-2025"
+            "models/gemini-2.5-flash-native-audio-preview-12-2025",
+            "models/gemini-3.1-flash-live-preview"
         )
         internal const val LIVE_COOLDOWN_RETRYABLE_MS = 45_000L
         internal const val LIVE_COOLDOWN_UNAVAILABLE_MS = 300_000L

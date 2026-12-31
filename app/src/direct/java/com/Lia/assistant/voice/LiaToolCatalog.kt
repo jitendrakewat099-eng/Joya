@@ -7,9 +7,12 @@ object LiaToolCatalog {
         put(
             functionDecl(
                 name = "open_app",
-                description = "Open an installed app by its display name.",
-                params = mapOf("app_name" to "App display name"),
-                required = listOf("app_name")
+                description = "Open an installed Android app by display name or exact package name.",
+                params = mapOf(
+                    "app_name" to "App display name (e.g. YouTube, Instagram)",
+                    "packageName" to "Optional exact Android package name"
+                ),
+                required = emptyList()
             )
         )
         put(
@@ -314,5 +317,7 @@ object LiaToolCatalog {
         )
         put(ZoyaToolDeclarations.tellUniqueStory())
         put(ZoyaToolDeclarations.joyaPatternLock())
+        put(ZoyaToolDeclarations.searchAndCallContact())
+        put(ZoyaToolDeclarations.sendGmail())
     }
 }

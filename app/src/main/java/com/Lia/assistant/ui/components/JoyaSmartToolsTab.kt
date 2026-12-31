@@ -14,11 +14,14 @@ import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.Casino
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -36,6 +39,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.Lia.assistant.core.JoyaSmartToolsMath
+import com.Lia.assistant.core.LayeredMemoryStore
 import com.Lia.assistant.core.UnitConvertMode
 import com.Lia.assistant.ui.theme.LocalNovaColors
 import com.Lia.assistant.voice.GeminiLiveClient
@@ -73,6 +77,11 @@ fun JoyaSmartToolsTab() {
     var copiedMsg by remember { mutableStateOf("") }
 
     var decisionText by remember { mutableStateOf("टॉस या डाइस दबाओ बॉस!") }
+
+    var wbKeyword by remember { mutableStateOf("") }
+    var wbFact by remember { mutableStateOf("") }
+    var wbEntries by remember { mutableStateOf(LayeredMemoryStore.loadEntries(context)) }
+    var l1Preview by remember { mutableStateOf(LayeredMemoryStore.loadL1(context)) }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         // 1) 1-API-Key All-Models Auto-Switch Card
@@ -365,6 +374,121 @@ fun JoyaSmartToolsTab() {
                     },
                     modifier = Modifier.weight(1f).testTag("tools_dice_btn")
                 )
+            }
+        }
+
+        // 7) L1/L2 DMAE Worldbook Memory Manager
+        NovaGlassCard {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(Icons.Default.Memory, contentDescription = null, tint = colors.accent)
+                Text(
+                    text = "L1/L2 Worldbook Memory (${wbEntries.size})",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = colors.textPrimary
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "समान keyword पर पुराना fact अपने आप अपडेट होता है।",
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textSecondary
+            )
+            Spacer(Modifier.height(6.dp))
+            OutlinedTextField(
+                value = wbKeyword,
+                onValueChange = { wbKeyword = it },
+                label = { Text("Keyword (जैसे: coffee, project)") },
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("worldbook_keyword_input")
+            )
+            Spacer(Modifier.height(6.dp))
+            OutlinedTextField(
+                value = wbFact,
+                onValueChange = { wbFact = it },
+                label = { Text("Fact / Preference") },
+                maxLines = 2,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("worldbook_fact_input")
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                NovaButton(
+                    text = "सेव / अपडेट",
+                    style = NovaButtonStyle.PRIMARY,
+                    onClick = {
+                        val updated = LayeredMemoryStore.upsertEntry(
+                            context = context,
+                            keyword = wbKeyword,
+                            fact = wbFact,
+                            category = "Worldbook",
+                            priority = 7
+                        )
+                        wbEntries = updated
+                        wbKeyword = ""
+                        wbFact = ""
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("worldbook_save_btn")
+                )
+                if (l1Preview.isNotBlank()) {
+                    NovaButton(
+                        text = "L1 साफ़",
+                        style = NovaButtonStyle.SECONDARY,
+                        onClick = {
+                            LayeredMemoryStore.saveL1(context, "")
+                            l1Preview = ""
+                        },
+                        modifier = Modifier.testTag("worldbook_clear_l1_btn")
+                    )
+                }
+            }
+            if (l1Preview.isNotBlank()) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "L1: ${l1Preview.take(120)}${if (l1Preview.length > 120) "…" else ""}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.textSecondary
+                )
+            }
+            wbEntries.take(8).forEach { entry ->
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "${entry.keyword} · p${entry.priority}",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = colors.accent
+                        )
+                        Text(
+                            text = entry.fact,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textPrimary
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            wbEntries = LayeredMemoryStore.removeEntry(context, entry.id)
+                        },
+                        modifier = Modifier.testTag("worldbook_delete_${entry.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.DeleteOutline,
+                            contentDescription = "Delete ${entry.keyword}",
+                            tint = colors.textSecondary
+                        )
+                    }
+                }
             }
         }
     }

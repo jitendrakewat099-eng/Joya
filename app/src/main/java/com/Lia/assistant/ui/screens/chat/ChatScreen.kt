@@ -94,6 +94,7 @@ import com.Lia.assistant.data.LanguagePreference
 import com.Lia.assistant.voice.ChatPromptBuilder
 import com.Lia.assistant.voice.ChatReplyResult
 import com.Lia.assistant.voice.ChatTurn
+import com.Lia.assistant.voice.FirebaseAiChatClient
 import com.Lia.assistant.voice.GeminiTextClient
 import com.Lia.assistant.voice.IdentityResponder
 import com.Lia.assistant.voice.JoyaMood
@@ -109,8 +110,16 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.Lia.assistant.core.JoyaModeStore
+import com.Lia.assistant.core.JoyaOperationalMode
+import com.Lia.assistant.core.LayeredMemoryStore
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -131,6 +140,7 @@ fun ChatScreen(
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     val currentMood by JoyaMoodController.mood.collectAsStateWithLifecycle()
+    val activeMode by JoyaModeStore.mode.collectAsStateWithLifecycle()
 
     val conversationId = remember(initialConversationId) {
         initialConversationId ?: UUID.randomUUID().toString()
@@ -196,11 +206,19 @@ fun ChatScreen(
         val memoryContext = com.Lia.assistant.core.LongTermMemoryStore.buildPromptContext(
             com.Lia.assistant.core.LongTermMemoryStore.load(context)
         )
+        val latestUserQuery = messages.lastOrNull { it.isUser }?.text.orEmpty()
+        val layeredMemoryBlock = LayeredMemoryStore.buildPromptContext(
+            l1Summary = LayeredMemoryStore.loadL1(context),
+            entries = LayeredMemoryStore.loadEntries(context),
+            query = latestUserQuery
+        )
         val basePrompt = ChatPromptBuilder.build(
             personality = appState.personality,
             language = appState.language,
             assistantName = appState.assistantName,
-            userName = ownerName
+            userName = ownerName,
+            operationalMode = activeMode,
+            layeredMemoryBlock = layeredMemoryBlock
         )
         val moodDirective = if (
             appState.personality == com.Lia.assistant.data.Personality.GF_MODE ||
@@ -224,7 +242,12 @@ fun ChatScreen(
         isTyping = true
         activeReplyJob?.cancel()
         activeReplyJob = scope.launch {
-            when (val result = GeminiTextClient.reply(apiKey, systemPrompt, history)) {
+            val result = if (FirebaseAiChatClient.isAvailable()) {
+                FirebaseAiChatClient.reply(systemPrompt, history)
+            } else {
+                GeminiTextClient.reply(apiKey, systemPrompt, history)
+            }
+            when (result) {
                 is ChatReplyResult.Error -> {
                     messages.add(
                         ChatMessage(
@@ -258,6 +281,11 @@ fun ChatScreen(
                         }
                     }
                     isTyping = false
+                    LayeredMemoryStore.appendL1Turn(
+                        context = context,
+                        userText = messages.lastOrNull { it.isUser }?.text.orEmpty(),
+                        assistantText = result.text
+                    )
                     persistConversation()
                 }
             }
@@ -285,7 +313,7 @@ fun ChatScreen(
             return
         }
 
-        val forgePrompt = ForgeIntent.extract(text)
+        val forgePrompt = if (activeMode.allowExternalTools) ForgeIntent.extract(text) else null
         if (forgePrompt != null) {
             val startResult = ForgeController.start(context, forgePrompt, isEdit = false)
             messages.add(
@@ -408,6 +436,47 @@ fun ChatScreen(
                         color = colors.textSecondary
                     )
                 }
+            }
+        }
+
+        // Operational mode selector: Chat (strict no-tools), Work, Code (confirm-first), Learn
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = NovaSpacing.lg, vertical = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            JoyaOperationalMode.entries.forEach { mode ->
+                val selected = mode == activeMode
+                FilterChip(
+                    selected = selected,
+                    onClick = { JoyaModeStore.setMode(context, mode) },
+                    label = {
+                        Text(
+                            text = "${mode.emoji} ${mode.label}",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                            )
+                        )
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = colors.accent.copy(alpha = 0.2f),
+                        selectedLabelColor = colors.textPrimary,
+                        containerColor = colors.surfaceRaised.copy(alpha = 0.7f),
+                        labelColor = colors.textSecondary
+                    ),
+                    border = FilterChipDefaults.filterChipBorder(
+                        enabled = true,
+                        selected = selected,
+                        borderColor = colors.surfaceBorder,
+                        selectedBorderColor = colors.accent
+                    ),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("chat_mode_${mode.id}")
+                )
             }
         }
 

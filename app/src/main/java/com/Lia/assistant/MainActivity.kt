@@ -18,6 +18,7 @@ import androidx.lifecycle.lifecycleScope
 import com.Lia.assistant.core.JoyaPatternLockStore
 import com.Lia.assistant.data.NovaAppState
 import com.Lia.assistant.data.NovaPreferences
+import com.Lia.assistant.data.configureAppCheck
 import com.Lia.assistant.forge.ForgeController
 import com.Lia.assistant.license.AccessKeyManager
 import com.Lia.assistant.ui.components.Joya3DAmbientGlowOverlay
@@ -34,9 +35,16 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         super.onCreate(savedInstanceState)
+        // STEP 1: Configure App Check with launch intent before any UI or Firebase operations.
+        configureAppCheck(this, intent)
         enableEdgeToEdge()
         handleForgeIntent(intent)
         JoyaPatternLockStore.init(applicationContext)
+        com.Lia.assistant.core.JoyaModeStore.init(applicationContext)
+        if (!NovaPreferences.getBoolean(applicationContext, "auto_read_default_off_v1", false)) {
+            NovaPreferences.putBoolean(applicationContext, NovaPreferences.Keys.AUTO_READ_ALL_NOTIFICATIONS, false)
+            NovaPreferences.putBoolean(applicationContext, "auto_read_default_off_v1", true)
+        }
         AccessKeyManager.refreshInfo(applicationContext)
 
         setContent {

@@ -1,12 +1,30 @@
 package com.Lia.assistant.ui.screens.onboarding
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material3.Icon
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -61,6 +79,24 @@ fun OnboardingScreen(
     val reducedMotion = LocalNovaReducedMotion.current
     val scope = rememberCoroutineScope()
 
+    val context = LocalContext.current
+    var permRefreshTick by remember { mutableIntStateOf(0) }
+    val requiredPerms = remember {
+        buildList {
+            add(Manifest.permission.RECORD_AUDIO)
+            add(Manifest.permission.READ_CONTACTS)
+            add(Manifest.permission.CALL_PHONE)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+    val permLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        permRefreshTick++
+    }
+
     val pages = listOf(
         OnboardingPage(
             title = "Meet $assistantName",
@@ -75,8 +111,8 @@ fun OnboardingScreen(
             orbStyle = NovaOrbStyle.AURORA
         ),
         OnboardingPage(
-            title = "10 personalities, your name",
-            subtitle = "Switch between Friendly, Teacher, Developer, Nautanki, and more — live mid-session.",
+            title = "10+ personalities, your vibe",
+            subtitle = "Switch between Sassy Zoya, Girlfriend Mode, Friendly, Developer, and more.",
             orbState = NovaOrbState.SPEAKING,
             orbStyle = NovaOrbStyle.ARCHER
         ),
@@ -85,6 +121,12 @@ fun OnboardingScreen(
             subtitle = "Say “ek cafe ki website banao” and watch a live animated website stream into view.",
             orbState = NovaOrbState.THINKING,
             orbStyle = NovaOrbStyle.ENERGY
+        ),
+        OnboardingPage(
+            title = "Permissions Onboarding",
+            subtitle = "Grant mic, contacts, phone & notifications so $assistantName can work hands-free.",
+            orbState = NovaOrbState.IDLE,
+            orbStyle = NovaOrbStyle.GLASS
         )
     )
 
@@ -219,6 +261,73 @@ fun OnboardingScreen(
                     color = colors.textSecondary,
                     textAlign = TextAlign.Center
                 )
+                if (pageIndex == pages.lastIndex) {
+                    Spacer(Modifier.height(NovaSpacing.lg))
+                    val tick = permRefreshTick // trigger recomposition after launcher callback
+                    val permLabels = remember(tick) {
+                        buildList {
+                            add(Manifest.permission.RECORD_AUDIO to "Microphone (Live voice & wake word)")
+                            add(Manifest.permission.READ_CONTACTS to "Contacts (Smart calling & WhatsApp)")
+                            add(Manifest.permission.CALL_PHONE to "Phone (Direct ACTION_CALL dialing)")
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                add(Manifest.permission.POST_NOTIFICATIONS to "Notifications (24/7 foreground service)")
+                            }
+                        }
+                    }
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        permLabels.forEach { (perm, label) ->
+                            val granted = ContextCompat.checkSelfPermission(context, perm) ==
+                                PackageManager.PERMISSION_GRANTED
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (granted) colors.success.copy(alpha = 0.14f)
+                                        else colors.surfaceRaised.copy(alpha = 0.72f)
+                                    )
+                                    .border(
+                                        width = 1.dp,
+                                        color = if (granted) colors.success.copy(alpha = 0.45f)
+                                        else colors.surfaceBorder,
+                                        shape = CircleShape
+                                    )
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (granted) Icons.Default.CheckCircle else Icons.Default.Security,
+                                    contentDescription = if (granted) "Granted" else "Required",
+                                    tint = if (granted) colors.success else colors.accent,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = colors.textPrimary,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = if (granted) "ON" else "OFF",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = if (granted) colors.success else colors.textTertiary
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        NovaButton(
+                            text = "Grant Permissions",
+                            onClick = { permLauncher.launch(requiredPerms.toTypedArray()) },
+                            style = NovaButtonStyle.SECONDARY,
+                            modifier = Modifier.fillMaxWidth(),
+                            testTag = "onboarding_grant_permissions_button"
+                        )
+                    }
+                }
             }
         }
 

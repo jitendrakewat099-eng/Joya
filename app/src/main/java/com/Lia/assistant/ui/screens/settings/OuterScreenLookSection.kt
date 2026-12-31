@@ -1,8 +1,11 @@
 package com.Lia.assistant.ui.screens.settings
 
+import android.app.WallpaperManager
 import android.content.Intent
 import android.os.BatteryManager
 import android.provider.Settings
+import android.widget.Toast
+import com.Lia.assistant.R
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -439,6 +442,30 @@ fun OuterScreenLookSection() {
             subtitle = "बड़े अक्षर, मोटी घड़ी और ज़्यादा रंग-फ़र्क़",
             checked = config.seniorLargeMode,
             onCheckedChange = { applyConfig(config.copy(seniorLargeMode = it)) }
+        )
+
+        // One-tap apply owner photo to Android Home & Lock screen wallpaper
+        Spacer(Modifier.height(NovaSpacing.xs))
+        NovaButton(
+            text = "मेरी फ़ोटो बाहर स्क्रीन (Wallpaper) पर लगाओ",
+            icon = Icons.Default.Wallpaper,
+            style = NovaButtonStyle.PRIMARY,
+            onClick = {
+                val ok = runCatching {
+                    val wm = WallpaperManager.getInstance(context)
+                    wm.setResource(
+                        R.drawable.owner_jitendra,
+                        WallpaperManager.FLAG_SYSTEM or WallpaperManager.FLAG_LOCK
+                    )
+                }.isSuccess
+                Toast.makeText(
+                    context,
+                    if (ok) "बॉस, आपकी फ़ोटो बाहर स्क्रीन (Home + Lock) पर लग गई!" else "वॉलपेपर सेट नहीं हो पाया, नीचे Wallpaper बटन से लगाएँ।",
+                    Toast.LENGTH_SHORT
+                ).show()
+            },
+            modifier = Modifier.fillMaxWidth(),
+            testTag = "apply_owner_wallpaper_button"
         )
 
         // Direct Android OS Display / Wallpaper shortcuts

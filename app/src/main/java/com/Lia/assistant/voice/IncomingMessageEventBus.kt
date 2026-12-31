@@ -38,7 +38,7 @@ object IncomingMessageEventBus {
         val cleanApp = alert.appLabel.trim().ifBlank { "ऐप" }
         val cleanSender = alert.sender.trim().ifBlank { "किसी" }
         return if (alert.sensitive) {
-            "जान $ownerHindi, $cleanApp पर $cleanSender का ${alert.riskLabelHindi} मैसेज आया है। सुरक्षा के लिए मैंने पूरा नंबर या टेक्स्ट नहीं पढ़ा।"
+            "बॉस $ownerHindi, $cleanApp पर $cleanSender का ${alert.riskLabelHindi} मैसेज आया है। सुरक्षा के लिए मैंने पूरा नंबर या टेक्स्ट नहीं पढ़ा।"
         } else {
             val body = alert.text.trim().take(140)
             if (body.isNotEmpty() && alert.mediaTypeLabel == "text") {
