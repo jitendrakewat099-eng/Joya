@@ -1,6 +1,8 @@
 package com.Lia.assistant
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -12,10 +14,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.Lia.assistant.core.JoyaPatternLockStore
+import com.Lia.assistant.data.ApiKeyStore
 import com.Lia.assistant.data.NovaAppState
 import com.Lia.assistant.data.NovaPreferences
 import com.Lia.assistant.data.configureAppCheck
@@ -28,6 +32,7 @@ import com.Lia.assistant.ui.screens.splash.LiaSplash3D
 import com.Lia.assistant.ui.screens.splash.SplashSession
 import com.Lia.assistant.ui.theme.NovaTheme
 import com.Lia.assistant.voice.VoiceForegroundService
+import com.Lia.assistant.voice.VoiceServiceMode
 import com.Lia.assistant.voice.VoiceSessionManager
 import kotlinx.coroutines.launch
 
@@ -46,6 +51,7 @@ class MainActivity : ComponentActivity() {
             NovaPreferences.putBoolean(applicationContext, "auto_read_default_off_v1", true)
         }
         AccessKeyManager.refreshInfo(applicationContext)
+        resumeWakeStandbyIfEnabled()
 
         setContent {
             val appState = remember { NovaAppState(applicationContext) }
@@ -99,6 +105,21 @@ class MainActivity : ComponentActivity() {
                 VoiceForegroundService.stop(applicationContext)
             }
         }
+    }
+
+    private fun resumeWakeStandbyIfEnabled() {
+        val ctx = applicationContext
+        val wakeEnabled = NovaPreferences.getBoolean(ctx, NovaPreferences.Keys.WAKE_WORD_ENABLED, false)
+        if (!wakeEnabled) return
+        if (VoiceForegroundService.mode.value != VoiceServiceMode.STOPPED) return
+        if (VoiceSessionManager.isActive.value) return
+        if (!ApiKeyStore.hasKey(ctx)) return
+        val hasMic = ContextCompat.checkSelfPermission(
+            ctx,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasMic) return
+        runCatching { VoiceForegroundService.startStandby(ctx) }
     }
 
     private fun handleForgeIntent(intent: Intent?) {

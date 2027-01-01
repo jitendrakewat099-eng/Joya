@@ -366,7 +366,7 @@ fun SettingsScreen(
             }
 
             // KAAM AUR MESSAGES (24/7 Live, pickup, messages/calls)
-            if (matches("24/7", "always", "standby", "pickup", "slow", "network", "messages", "calls")) {
+            if (matches("24/7", "wake", "word", "joya", "hey", "वेक", "जोया", "always", "standby", "pickup", "slow", "network", "messages", "calls")) {
                 AlwaysOnLiveSection(appState = appState)
             }
 

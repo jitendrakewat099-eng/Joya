@@ -109,7 +109,9 @@ class VoiceForegroundService : Service() {
             ACTION_START_STANDBY, ACTION_RETURN_TO_STANDBY -> {
                 val notification = buildStandbyNotification(name, wakePhrase)
                 promoteForeground(notification, includeCamera = false)
-                startWakeLockRenewLoop()
+                // Save battery in standby: do not hold a continuous partial CPU wake lock.
+                stopWakeLockRenewLoop()
+                releaseWakeLock()
                 VoiceSessionManager.stop()
                 OverlayEdgeGlowController.hide()
                 _mode.value = VoiceServiceMode.STANDBY
@@ -125,6 +127,7 @@ class VoiceForegroundService : Service() {
                 }
                 WakeWordStandbyManager.start(applicationContext) { trailingCommand ->
                     // Mic is already released by WakeWordStandbyManager before invoking this callback.
+                    acquireHandoffWakeLock()
                     start(applicationContext, fromWakeWord = true, wakeCommand = trailingCommand)
                 }
                 return START_STICKY
@@ -148,8 +151,7 @@ class VoiceForegroundService : Service() {
     }
 
     override fun onDestroy() {
-        wakeLockRenewJob?.cancel()
-        wakeLockRenewJob = null
+        stopWakeLockRenewLoop()
         WakeWordStandbyManager.stop()
         IncomingCallAnnouncer.stop(applicationContext)
         releaseWakeLock()
@@ -159,8 +161,7 @@ class VoiceForegroundService : Service() {
     }
 
     private fun stopAllAndFinish() {
-        wakeLockRenewJob?.cancel()
-        wakeLockRenewJob = null
+        stopWakeLockRenewLoop()
         WakeWordStandbyManager.stop()
         IncomingCallAnnouncer.stop(applicationContext)
         VoiceSessionManager.stop()
@@ -197,6 +198,21 @@ class VoiceForegroundService : Service() {
             while (true) {
                 delay(WAKE_LOCK_RENEW_MS)
                 acquireWakeLockLease()
+            }
+        }
+    }
+
+    private fun stopWakeLockRenewLoop() {
+        wakeLockRenewJob?.cancel()
+        wakeLockRenewJob = null
+    }
+
+    private fun acquireHandoffWakeLock() {
+        runCatching {
+            val pm = getSystemService(PowerManager::class.java) ?: return
+            pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Joya:WakeHandoff").apply {
+                setReferenceCounted(false)
+                acquire(10_000L)
             }
         }
     }

@@ -93,10 +93,11 @@ fun AlwaysOnLiveSection(appState: NovaAppState) {
     NovaGlassCard(elevation = 6.dp) {
         NovaSettingsRow(
             icon = Icons.Default.Hearing,
-            title = "24/7 वेक-अप लाइव मोड",
-            subtitle = "जब \"${appState.wakePhrase}\" बोलें तब तुरंत लाइव बात शुरू हो",
+            title = "वेक वर्ड (\"${appState.wakePhrase}\")",
+            subtitle = "बैकग्राउंड में हल्के, बैटरी बचाने वाले मोड में सुनती है",
             checked = appState.wakeWordEnabled,
-            onCheckedChange = onToggleStandby
+            onCheckedChange = onToggleStandby,
+            modifier = Modifier.testTag("wake_word_toggle_switch")
         )
 
         Spacer(Modifier.height(NovaSpacing.sm))

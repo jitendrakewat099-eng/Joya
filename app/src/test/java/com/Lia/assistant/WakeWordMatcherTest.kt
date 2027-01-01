@@ -1,5 +1,7 @@
 package com.Lia.assistant
 
+import android.media.AudioManager
+import com.Lia.assistant.voice.WakeStandbyPolicy
 import com.Lia.assistant.voice.WakeWordMatcher
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -34,5 +36,20 @@ class WakeWordMatcherTest {
         val r = WakeWordMatcher.match("नमस्ते साथी आज का प्लान बताओ", customPhrase = "नमस्ते साथी")
         assertTrue(r.matched)
         assertEquals("आज का प्लान बताओ", r.trailingCommand)
+    }
+
+    @Test
+    fun pausesStandbyDuringCallsAndBacksOffOnErrors() {
+        assertTrue(WakeStandbyPolicy.shouldPauseForAudioMode(AudioManager.MODE_IN_CALL))
+        assertTrue(WakeStandbyPolicy.shouldPauseForAudioMode(AudioManager.MODE_RINGTONE))
+        assertTrue(WakeStandbyPolicy.shouldPauseForAudioMode(AudioManager.MODE_IN_COMMUNICATION))
+        assertFalse(WakeStandbyPolicy.shouldPauseForAudioMode(AudioManager.MODE_NORMAL))
+
+        val b1 = WakeStandbyPolicy.computeErrorBackoffMs(1)
+        val b3 = WakeStandbyPolicy.computeErrorBackoffMs(3)
+        val b10 = WakeStandbyPolicy.computeErrorBackoffMs(10)
+        assertTrue(b1 in 400L..1_000L)
+        assertTrue(b3 > b1)
+        assertEquals(5_000L, b10)
     }
 }

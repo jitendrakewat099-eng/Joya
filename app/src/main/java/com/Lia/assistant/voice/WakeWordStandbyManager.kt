@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -24,6 +25,26 @@ enum class StandbyState {
     TRIGGERED_LIVE,
     PAUSED_NO_MIC,
     UNAVAILABLE
+}
+
+internal object WakeStandbyPolicy {
+    const val WATCHDOG_INTERVAL_MS = 10_000L
+    const val STALL_RECREATE_MS = 22_000L
+    const val POST_END_OF_SPEECH_TIMEOUT_MS = 3_000L
+    const val NO_MATCH_RESTART_MS = 450L
+    const val RESULT_RESTART_MS = 300L
+    const val BUSY_RESTART_MS = 1_000L
+    const val IN_CALL_RECHECK_MS = 4_000L
+
+    fun shouldPauseForAudioMode(audioMode: Int): Boolean =
+        audioMode == AudioManager.MODE_IN_CALL ||
+            audioMode == AudioManager.MODE_RINGTONE ||
+            audioMode == AudioManager.MODE_IN_COMMUNICATION
+
+    fun computeErrorBackoffMs(consecutiveErrors: Int): Long {
+        val safeCount = consecutiveErrors.coerceIn(1, 6)
+        return (400L * safeCount * safeCount / 2).coerceIn(400L, 5_000L)
+    }
 }
 
 /**
@@ -56,9 +77,13 @@ object WakeWordStandbyManager {
     private var watchdogRunnable: Runnable? = null
     private var lastCallbackMs = 0L
 
-    private const val WATCHDOG_INTERVAL_MS = 3_000L
-    private const val STALL_RECREATE_MS = 12_000L
-    private const val POST_END_OF_SPEECH_TIMEOUT_MS = 2_500L
+    private const val WATCHDOG_INTERVAL_MS = WakeStandbyPolicy.WATCHDOG_INTERVAL_MS
+    private const val STALL_RECREATE_MS = WakeStandbyPolicy.STALL_RECREATE_MS
+    private const val POST_END_OF_SPEECH_TIMEOUT_MS = WakeStandbyPolicy.POST_END_OF_SPEECH_TIMEOUT_MS
+    private const val NO_MATCH_RESTART_MS = WakeStandbyPolicy.NO_MATCH_RESTART_MS
+    private const val RESULT_RESTART_MS = WakeStandbyPolicy.RESULT_RESTART_MS
+    private const val BUSY_RESTART_MS = WakeStandbyPolicy.BUSY_RESTART_MS
+    private const val IN_CALL_RECHECK_MS = WakeStandbyPolicy.IN_CALL_RECHECK_MS
 
     fun start(context: Context, onWake: (trailingCommand: String) -> Unit) {
         val ctx = context.applicationContext
@@ -88,7 +113,6 @@ object WakeWordStandbyManager {
             consecutiveErrors = 0
             lastCallbackMs = System.currentTimeMillis()
             _state.value = StandbyState.LISTENING_FOR_WAKE
-            ensureRecognizerLocked(ctx)
             startListeningLocked(ctx)
             startWatchdogLocked()
         }
@@ -172,7 +196,7 @@ object WakeWordStandbyManager {
                 consecutiveErrors = 0
                 val triggered = checkMatches(results)
                 if (!triggered && running) {
-                    scheduleRestartLocked(delayMs = 120L)
+                    scheduleRestartLocked(delayMs = RESULT_RESTART_MS)
                 }
             }
 
@@ -188,10 +212,10 @@ object WakeWordStandbyManager {
                     SpeechRecognizer.ERROR_NO_MATCH,
                     SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
                         consecutiveErrors = 0
-                        scheduleRestartLocked(delayMs = 150L)
+                        scheduleRestartLocked(delayMs = NO_MATCH_RESTART_MS)
                     }
                     SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> {
-                        scheduleRestartLocked(delayMs = 450L)
+                        scheduleRestartLocked(delayMs = BUSY_RESTART_MS)
                     }
                     else -> {
                         consecutiveErrors += 1
@@ -201,10 +225,10 @@ object WakeWordStandbyManager {
                             _usingOnDevice.value = false
                             consecutiveErrors = 0
                             destroyRecognizerLocked()
-                            scheduleRestartLocked(delayMs = 250L)
+                            scheduleRestartLocked(delayMs = RESULT_RESTART_MS)
                             return
                         }
-                        val backoff = (200L * consecutiveErrors.coerceAtMost(6)).coerceAtMost(2_000L)
+                        val backoff = WakeStandbyPolicy.computeErrorBackoffMs(consecutiveErrors)
                         if (error == SpeechRecognizer.ERROR_CLIENT) {
                             destroyRecognizerLocked()
                         }
@@ -254,6 +278,15 @@ object WakeWordStandbyManager {
     }
 
     private fun startListeningLocked(ctx: Context) {
+        val audioMode = runCatching {
+            ctx.getSystemService(AudioManager::class.java)?.mode ?: AudioManager.MODE_NORMAL
+        }.getOrDefault(AudioManager.MODE_NORMAL)
+        if (WakeStandbyPolicy.shouldPauseForAudioMode(audioMode)) {
+            destroyRecognizerLocked()
+            scheduleRestartLocked(delayMs = IN_CALL_RECHECK_MS)
+            return
+        }
+        ensureRecognizerLocked(ctx)
         val sr = recognizer ?: return
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -262,12 +295,12 @@ object WakeWordStandbyManager {
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
             putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, _usingOnDevice.value)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1_200L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2_600L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2_100L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1_000L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2_200L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1_800L)
         }
         runCatching { sr.startListening(intent) }.onFailure {
-            scheduleRestartLocked(delayMs = 1_000L)
+            scheduleRestartLocked(delayMs = BUSY_RESTART_MS)
         }
     }
 
@@ -276,7 +309,6 @@ object WakeWordStandbyManager {
         val runnable = Runnable {
             val ctx = appContext ?: return@Runnable
             if (!running) return@Runnable
-            ensureRecognizerLocked(ctx)
             startListeningLocked(ctx)
         }
         restartRunnable = runnable
@@ -293,7 +325,6 @@ object WakeWordStandbyManager {
                 if (silentMs >= STALL_RECREATE_MS) {
                     lastCallbackMs = System.currentTimeMillis()
                     destroyRecognizerLocked()
-                    ensureRecognizerLocked(ctx)
                     startListeningLocked(ctx)
                 }
                 mainHandler.postDelayed(this, WATCHDOG_INTERVAL_MS)
