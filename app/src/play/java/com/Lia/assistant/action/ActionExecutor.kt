@@ -120,6 +120,8 @@ object ActionExecutor {
             "open_google_search" -> CommonToolHandlers.openGoogleSearch(context, args)
             "get_storage_status" -> MediaAndStoreHandlers.getStorageStatus()
             "play_youtube_video" -> MediaAndStoreHandlers.playYouTubeSong(context, args.optString("query"))
+            "play_next_song" -> MediaAndStoreHandlers.playQueueStep(context, direction = +1)
+            "play_previous_song" -> MediaAndStoreHandlers.playQueueStep(context, direction = -1)
             "play_music" -> {
                 val query = args.optString("query")
                 if (com.Lia.assistant.data.YouTubeApiKeyStore.hasKey(context)) {

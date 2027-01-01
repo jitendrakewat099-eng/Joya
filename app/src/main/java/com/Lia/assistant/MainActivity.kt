@@ -13,11 +13,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import com.Lia.assistant.action.YouTubeQueueStore
 import com.Lia.assistant.core.JoyaPatternLockStore
 import com.Lia.assistant.data.ApiKeyStore
 import com.Lia.assistant.data.NovaAppState
@@ -26,6 +28,7 @@ import com.Lia.assistant.forge.ForgeController
 import com.Lia.assistant.license.AccessKeyManager
 import com.Lia.assistant.ui.components.Joya3DAmbientGlowOverlay
 import com.Lia.assistant.ui.components.PatternLockGateOverlay
+import com.Lia.assistant.ui.components.YouTubeNowPlayingCard
 import com.Lia.assistant.ui.navigation.NovaApp
 import com.Lia.assistant.ui.screens.splash.LiaSplash3D
 import com.Lia.assistant.ui.screens.splash.SplashSession
@@ -54,6 +57,7 @@ class MainActivity : ComponentActivity() {
             val appState = remember { NovaAppState(applicationContext) }
             var showSplash by remember { mutableStateOf(!SplashSession.played) }
             val isJoyaLocked by JoyaPatternLockStore.isLocked.collectAsStateWithLifecycle()
+            val nowPlayingVideo by YouTubeQueueStore.nowPlaying.collectAsStateWithLifecycle()
             var lighting3dEnabled by remember {
                 val saved = NovaPreferences.getBoolean(applicationContext, NovaPreferences.Keys.LIGHTING_3D_ENABLED, true)
                 com.Lia.assistant.ui.components.Joya3DLightingController.setEnabled(saved)
@@ -72,6 +76,14 @@ class MainActivity : ComponentActivity() {
                         enabled = lighting3dEnabled,
                         reducedMotion = appState.reducedMotion
                     )
+
+                    if (!isJoyaLocked && !showSplash) {
+                        YouTubeNowPlayingCard(
+                            video = nowPlayingVideo,
+                            onDismiss = { YouTubeQueueStore.dismissNowPlaying() },
+                            modifier = Modifier.align(Alignment.TopCenter)
+                        )
+                    }
 
                     if (isJoyaLocked && !showSplash) {
                         PatternLockGateOverlay(assistantName = appState.assistantName)

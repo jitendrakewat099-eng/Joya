@@ -246,6 +246,8 @@ object LiaToolCatalog {
         put(ZoyaToolDeclarations.openGoogleSearch())
         put(ZoyaToolDeclarations.getStorageStatus())
         put(ZoyaToolDeclarations.playYouTubeVideo())
+        put(ZoyaToolDeclarations.playNextSong())
+        put(ZoyaToolDeclarations.playPreviousSong())
         put(ZoyaToolDeclarations.playMusic())
         put(ZoyaToolDeclarations.downloadApp())
         put(ZoyaToolDeclarations.shareLocation())

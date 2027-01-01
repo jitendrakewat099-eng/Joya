@@ -12,6 +12,8 @@ enum class VoiceControlIntent {
     CORRECTION_NO,
     FORGET_REQUEST,
     HOW_MANY_DROPS_TODAY,
+    NEXT_SONG,
+    PREVIOUS_SONG,
     NONE
 }
 
@@ -118,6 +120,35 @@ object VoiceControlIntentParser {
         "forget this"
     )
 
+    private val nextSongPhrases = listOf(
+        "अगला गाना",
+        "अगला सॉन्ग",
+        "अगला गीत",
+        "नेक्स्ट गाना",
+        "नेक्स्ट सॉन्ग",
+        "agla gaana",
+        "agla gana",
+        "agla song",
+        "next song",
+        "next track"
+    )
+
+    private val previousSongPhrases = listOf(
+        "पिछला गाना",
+        "पिछला सॉन्ग",
+        "पिछला गीत",
+        "प्रीवियस गाना",
+        "प्रीवियस सॉन्ग",
+        "pichla gaana",
+        "pichla gana",
+        "pichhla gaana",
+        "pichhla gana",
+        "pichla song",
+        "previous song",
+        "prev song",
+        "previous track"
+    )
+
     private val thinkingFillers = setOf(
         "उम्म",
         "उम",
@@ -216,6 +247,12 @@ object VoiceControlIntentParser {
         }
         if (forgetPhrases.any { text.contains(it) }) {
             return VoiceControlIntent.FORGET_REQUEST
+        }
+        if (nextSongPhrases.any { text.contains(it) }) {
+            return VoiceControlIntent.NEXT_SONG
+        }
+        if (previousSongPhrases.any { text.contains(it) }) {
+            return VoiceControlIntent.PREVIOUS_SONG
         }
         if (text in exactStopSpeakingPhrases) {
             return VoiceControlIntent.STOP_SPEAKING

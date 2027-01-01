@@ -831,6 +831,24 @@ object VoiceSessionManager {
                 VoiceControlIntent.FORGET_REQUEST -> {
                     memory.clear()
                 }
+                VoiceControlIntent.NEXT_SONG -> {
+                    val res = com.Lia.assistant.action.MediaAndStoreHandlers.playQueueStep(ctx, direction = +1)
+                    val msg = res.optString("spoken_hindi")
+                    if (msg.isNotBlank() && !QuietModeController.isSilencedNow()) {
+                        LocalTtsFallback.speak(ctx, msg)
+                    }
+                    JoyaActionLogAndMemory.recordAction(ctx, "play_next_song", res.optString("result"))
+                    return
+                }
+                VoiceControlIntent.PREVIOUS_SONG -> {
+                    val res = com.Lia.assistant.action.MediaAndStoreHandlers.playQueueStep(ctx, direction = -1)
+                    val msg = res.optString("spoken_hindi")
+                    if (msg.isNotBlank() && !QuietModeController.isSilencedNow()) {
+                        LocalTtsFallback.speak(ctx, msg)
+                    }
+                    JoyaActionLogAndMemory.recordAction(ctx, "play_previous_song", res.optString("result"))
+                    return
+                }
                 VoiceControlIntent.NONE -> Unit
             }
 

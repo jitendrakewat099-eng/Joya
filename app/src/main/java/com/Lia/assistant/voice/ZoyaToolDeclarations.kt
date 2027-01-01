@@ -385,7 +385,7 @@ object ZoyaToolDeclarations {
 
     fun playYouTubeVideo(): JSONObject = JSONObject()
         .put("name", "play_youtube_video")
-        .put("description", "Open YouTube and search/play the requested video query. Verify audio is playing and retry up to 3 times if needed.")
+        .put("description", "Search YouTube Data API v3 for up to 5 videos, remember them in queue, and open the first video directly in the YouTube app (falls back to search page if no API key or no results).")
         .put(
             "parameters",
             JSONObject()
@@ -394,9 +394,17 @@ object ZoyaToolDeclarations {
                 .put("required", JSONArray().put("query"))
         )
 
+    fun playNextSong(): JSONObject = JSONObject()
+        .put("name", "play_next_song")
+        .put("description", "Play the next remembered song from the last 5 YouTube search results ('अगला गाना' / 'next song').")
+
+    fun playPreviousSong(): JSONObject = JSONObject()
+        .put("name", "play_previous_song")
+        .put("description", "Play the previous remembered song from the last 5 YouTube search results ('पिछला गाना' / 'previous song').")
+
     fun playMusic(): JSONObject = JSONObject()
         .put("name", "play_music")
-        .put("description", "Play a requested song using local offline music player or streaming app.")
+        .put("description", "Play a requested song using YouTube Data API v3 (top 5 queue) if a YouTube key is saved, otherwise local offline music player or streaming app.")
         .put(
             "parameters",
             JSONObject()

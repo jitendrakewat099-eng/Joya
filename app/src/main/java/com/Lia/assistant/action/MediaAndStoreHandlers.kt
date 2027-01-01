@@ -85,11 +85,43 @@ object MediaAndStoreHandlers {
                 .put("note", "Add a YouTube Data API key in Settings to auto-play the first video directly.")
         }
 
-        val match = YouTubeSearchClient.searchFirstVideo(apiKey, q)
+        val matches = YouTubeSearchClient.searchTopVideos(
+            apiKey = apiKey,
+            query = q,
+            maxResults = YouTubeSearchClient.DEFAULT_MAX_RESULTS
+        )
+        val firstStep = YouTubeQueueStore.setQueue(q, matches)
             ?: return openYouTubeQuery(context, q)
                 .put("fallback_reason", "youtube_search_failed")
 
-        val videoId = match.videoId
+        return launchYouTubeVideo(context, firstStep)
+    }
+
+    fun playQueueStep(context: Context, direction: Int): JSONObject {
+        if (!YouTubeQueueStore.hasQueue()) {
+            return JSONObject()
+                .put("result", "queue_empty")
+                .put("spoken_hindi", "अभी कोई गाना लिस्ट में याद नहीं है, पहले कोई गाना चलाने को बोलो।")
+        }
+        val step = if (direction >= 0) YouTubeQueueStore.next() else YouTubeQueueStore.previous()
+        if (step == null) {
+            return if (direction >= 0) {
+                JSONObject()
+                    .put("result", "end_of_queue")
+                    .put("queue_size", YouTubeQueueStore.size())
+                    .put("spoken_hindi", "लिस्ट का आख़िरी गाना चल रहा है, कोई नया गाना खोजूँ?")
+            } else {
+                JSONObject()
+                    .put("result", "start_of_queue")
+                    .put("queue_size", YouTubeQueueStore.size())
+                    .put("spoken_hindi", "ये लिस्ट का पहला गाना है।")
+            }
+        }
+        return launchYouTubeVideo(context, step)
+    }
+
+    private fun launchYouTubeVideo(context: Context, step: YouTubeQueueStore.QueueStep): JSONObject {
+        val videoId = step.match.videoId
         val appDeepLinkIntent = Intent(Intent.ACTION_VIEW, Uri.parse("vnd.youtube:$videoId")).apply {
             setPackage("com.google.android.youtube")
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -116,18 +148,23 @@ object MediaAndStoreHandlers {
         if (!opened) {
             return JSONObject()
                 .put("result", "youtube_unavailable")
-                .put("query", q)
+                .put("query", step.query)
                 .put("video_id", videoId)
         }
 
+        YouTubeQueueStore.markOpened(step.match)
+        val displayTitle = step.match.title.ifBlank { step.query }
         return JSONObject()
             .put("result", "youtube_video_opened")
-            .put("query", q)
+            .put("query", step.query)
             .put("video_id", videoId)
-            .put("title", match.title)
-            .put("channel", match.channelTitle)
+            .put("title", step.match.title)
+            .put("channel", step.match.channelTitle)
+            .put("queue_index", step.index + 1)
+            .put("queue_size", step.total)
             .put("audio_active_now", isAudioActive(context))
-            .put("task_format", "कार्य: गाना चलाना | ऐप: YouTube | वीडियो: ${match.title.ifBlank { q }}")
+            .put("spoken_hindi", "$displayTitle चला रही हूँ।")
+            .put("task_format", "कार्य: गाना चलाना (${step.index + 1}/${step.total}) | ऐप: YouTube | वीडियो: $displayTitle")
     }
 
     fun playMusicQuery(context: Context, query: String): JSONObject {

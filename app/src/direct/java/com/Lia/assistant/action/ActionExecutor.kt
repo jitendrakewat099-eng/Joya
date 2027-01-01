@@ -166,6 +166,8 @@ object ActionExecutor {
                 res.put("audio_active_verified", MediaAndStoreHandlers.isAudioActive(context))
                     .put("attempts", attempts)
             }
+            "play_next_song" -> MediaAndStoreHandlers.playQueueStep(context, direction = +1)
+            "play_previous_song" -> MediaAndStoreHandlers.playQueueStep(context, direction = -1)
             "play_music" -> {
                 val query = args.optString("query")
                 var res = if (com.Lia.assistant.data.YouTubeApiKeyStore.hasKey(context)) {
