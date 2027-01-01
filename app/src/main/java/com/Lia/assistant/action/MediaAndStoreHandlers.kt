@@ -9,6 +9,7 @@ import android.os.StatFs
 import android.provider.MediaStore
 import com.Lia.assistant.core.BlockedCallersStore
 import com.Lia.assistant.core.FrequentCallersStore
+import com.Lia.assistant.data.YouTubeApiKeyStore
 import com.Lia.assistant.voice.ZoyaGlowController
 import org.json.JSONObject
 import java.net.URLEncoder
@@ -71,6 +72,62 @@ object MediaAndStoreHandlers {
             .put("query", q)
             .put("audio_active_now", isAudioActive(context))
             .put("task_format", "कार्य: वीडियो खोलना | ऐप: YouTube | टेक्स्ट: $q")
+    }
+
+    suspend fun playYouTubeSong(context: Context, query: String): JSONObject {
+        val q = query.trim()
+        if (q.isEmpty()) return JSONObject().put("error", "missing_query")
+
+        val apiKey = YouTubeApiKeyStore.getKey(context)
+        if (apiKey.isEmpty()) {
+            return openYouTubeQuery(context, q)
+                .put("fallback_reason", "missing_youtube_api_key")
+                .put("note", "Add a YouTube Data API key in Settings to auto-play the first video directly.")
+        }
+
+        val match = YouTubeSearchClient.searchFirstVideo(apiKey, q)
+            ?: return openYouTubeQuery(context, q)
+                .put("fallback_reason", "youtube_search_failed")
+
+        val videoId = match.videoId
+        val appDeepLinkIntent = Intent(Intent.ACTION_VIEW, Uri.parse("vnd.youtube:$videoId")).apply {
+            setPackage("com.google.android.youtube")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val watchIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/watch?v=$videoId")).apply {
+            setPackage("com.google.android.youtube")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val webIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/watch?v=$videoId")).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+
+        val opened = runCatching {
+            context.applicationContext.startActivity(appDeepLinkIntent)
+            true
+        }.getOrDefault(false) || runCatching {
+            context.applicationContext.startActivity(watchIntent)
+            true
+        }.getOrDefault(false) || runCatching {
+            context.applicationContext.startActivity(webIntent)
+            true
+        }.getOrDefault(false)
+
+        if (!opened) {
+            return JSONObject()
+                .put("result", "youtube_unavailable")
+                .put("query", q)
+                .put("video_id", videoId)
+        }
+
+        return JSONObject()
+            .put("result", "youtube_video_opened")
+            .put("query", q)
+            .put("video_id", videoId)
+            .put("title", match.title)
+            .put("channel", match.channelTitle)
+            .put("audio_active_now", isAudioActive(context))
+            .put("task_format", "कार्य: गाना चलाना | ऐप: YouTube | वीडियो: ${match.title.ifBlank { q }}")
     }
 
     fun playMusicQuery(context: Context, query: String): JSONObject {

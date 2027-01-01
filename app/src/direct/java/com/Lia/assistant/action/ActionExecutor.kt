@@ -153,9 +153,13 @@ object ActionExecutor {
             "get_storage_status" -> MediaAndStoreHandlers.getStorageStatus()
             "play_youtube_video" -> {
                 val query = args.optString("query")
-                var res = MediaAndStoreHandlers.openYouTubeQuery(context, query)
+                var res = MediaAndStoreHandlers.playYouTubeSong(context, query)
                 var attempts = 1
-                while (attempts < 3 && !MediaAndStoreHandlers.isAudioActive(context) && res.optString("result") == "youtube_opened") {
+                while (
+                    attempts < 3 &&
+                    !MediaAndStoreHandlers.isAudioActive(context) &&
+                    res.optString("result") in setOf("youtube_opened", "youtube_video_opened")
+                ) {
                     delay(1_200L)
                     attempts++
                 }
@@ -164,9 +168,17 @@ object ActionExecutor {
             }
             "play_music" -> {
                 val query = args.optString("query")
-                var res = MediaAndStoreHandlers.playMusicQuery(context, query)
+                var res = if (com.Lia.assistant.data.YouTubeApiKeyStore.hasKey(context)) {
+                    MediaAndStoreHandlers.playYouTubeSong(context, query)
+                } else {
+                    MediaAndStoreHandlers.playMusicQuery(context, query)
+                }
                 var attempts = 1
-                while (attempts < 3 && !MediaAndStoreHandlers.isAudioActive(context) && res.optString("result") == "music_player_opened") {
+                while (
+                    attempts < 3 &&
+                    !MediaAndStoreHandlers.isAudioActive(context) &&
+                    res.optString("result") in setOf("music_player_opened", "youtube_opened", "youtube_video_opened")
+                ) {
                     delay(1_200L)
                     attempts++
                 }

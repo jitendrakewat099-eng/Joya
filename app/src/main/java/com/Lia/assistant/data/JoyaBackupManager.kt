@@ -63,6 +63,7 @@ object JoyaBackupManager {
 
     private val FORBIDDEN_SECRET_KEYS = setOf(
         "api_key", "apikey", "gemini_api_key", "youtube_api_key",
+        "youtube_api_key_enc", "youtube_api_key_iv",
         "license", "licence", "access_key", "password", "pin",
         "token", "secret", "voice_print", "voiceprint"
     )

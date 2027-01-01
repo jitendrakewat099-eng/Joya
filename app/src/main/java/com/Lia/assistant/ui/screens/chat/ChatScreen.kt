@@ -94,7 +94,6 @@ import com.Lia.assistant.data.LanguagePreference
 import com.Lia.assistant.voice.ChatPromptBuilder
 import com.Lia.assistant.voice.ChatReplyResult
 import com.Lia.assistant.voice.ChatTurn
-import com.Lia.assistant.voice.FirebaseAiChatClient
 import com.Lia.assistant.voice.GeminiTextClient
 import com.Lia.assistant.voice.IdentityResponder
 import com.Lia.assistant.voice.JoyaMood
@@ -242,11 +241,7 @@ fun ChatScreen(
         isTyping = true
         activeReplyJob?.cancel()
         activeReplyJob = scope.launch {
-            val result = if (FirebaseAiChatClient.isAvailable()) {
-                FirebaseAiChatClient.reply(systemPrompt, history)
-            } else {
-                GeminiTextClient.reply(apiKey, systemPrompt, history)
-            }
+            val result = GeminiTextClient.reply(apiKey, systemPrompt, history)
             when (result) {
                 is ChatReplyResult.Error -> {
                     messages.add(

@@ -46,6 +46,7 @@ import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Search
@@ -91,6 +92,7 @@ import com.Lia.assistant.data.LanguagePreference
 import com.Lia.assistant.data.NovaAppState
 import com.Lia.assistant.data.ThemeMode
 import com.Lia.assistant.data.VoiceOption
+import com.Lia.assistant.data.YouTubeApiKeyStore
 import com.Lia.assistant.ui.components.NovaPickerDialog
 import com.Lia.assistant.ui.components.NovaSettingsRow
 import com.Lia.assistant.ui.components.NovaTextField
@@ -134,6 +136,9 @@ fun SettingsScreen(
     var keyRemaining by remember { mutableStateOf(ApiKeyStore.getRemainingLabel(context)) }
     var showKeyDialog by remember { mutableStateOf(false) }
     var keyDraft by remember { mutableStateOf("") }
+    var hasYouTubeKey by remember { mutableStateOf(YouTubeApiKeyStore.hasKey(context)) }
+    var showYouTubeKeyDialog by remember { mutableStateOf(false) }
+    var youTubeKeyDraft by remember { mutableStateOf("") }
     var showLanguagePicker by remember { mutableStateOf(false) }
     var showThemePicker by remember { mutableStateOf(false) }
     var showVoicePicker by remember { mutableStateOf(false) }
@@ -152,6 +157,7 @@ fun SettingsScreen(
             if (event == Lifecycle.Event.ON_RESUME) {
                 hasKey = ApiKeyStore.hasKey(context)
                 keyRemaining = ApiKeyStore.getRemainingLabel(context)
+                hasYouTubeKey = YouTubeApiKeyStore.hasKey(context)
                 appState.refreshAppThemeFromPrefs()
             }
         }
@@ -233,7 +239,7 @@ fun SettingsScreen(
             }
 
             // ACCOUNT
-            if (matches("Personal", "name", "Gemini", "API", "key", "account")) {
+            if (matches("Personal", "name", "Gemini", "YouTube", "API", "key", "song", "music", "account")) {
                 SettingsGroupHeader("ACCOUNT")
                 SettingsGroupCard {
                     if (matches("Personal", "name", "profile", "account")) {
@@ -250,15 +256,30 @@ fun SettingsScreen(
                         SettingsRowDivider()
                         SoftSettingsRow(
                             icon = Icons.Filled.Key,
-                            title = "Server AI & Optional Key",
-                            subtitle = if (hasKey) "Server AI active · Optional Live key saved (${keyRemaining ?: "Active"})"
-                            else "Server AI active (no key on device) · Tap only for optional Live WS",
+                            title = "Gemini API Key",
+                            subtitle = if (hasKey) "Key saved (${keyRemaining ?: "Active"}) · Chat, Research, Forge & Live"
+                            else "Add your Gemini API key for Chat, Research, Forge & Live",
                             iconTint = colors.success,
                             onClick = {
                                 keyDraft = ApiKeyStore.getKey(context)
                                 showKeyDialog = true
                             },
                             testTag = "settings_api_key_row"
+                        )
+                    }
+                    if (matches("YouTube", "API", "key", "song", "music")) {
+                        SettingsRowDivider()
+                        SoftSettingsRow(
+                            icon = Icons.Filled.PlayArrow,
+                            title = "YouTube Data API Key",
+                            subtitle = if (hasYouTubeKey) "Encrypted & saved · Auto-plays first song in YouTube"
+                            else "Add YouTube Data API v3 key to auto-play songs",
+                            iconTint = if (hasYouTubeKey) colors.success else colors.accent,
+                            onClick = {
+                                youTubeKeyDraft = YouTubeApiKeyStore.getKey(context)
+                                showYouTubeKeyDialog = true
+                            },
+                            testTag = "settings_youtube_api_key_row"
                         )
                     }
                 }
@@ -541,7 +562,7 @@ fun SettingsScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(NovaSpacing.sm)) {
                     Text(
-                        text = "Chat, Deep Research, and Website Forge keep the Gemini API strictly on the server via Firebase AI Logic + App Check (no key needed on your phone). Only paste a personal key below if you want to connect directly to the raw Gemini Live WebSocket (clears automatically after 3 days).",
+                        text = "Enter your personal Gemini API key below. It is stored locally on your device and used directly for Chat, Deep Research, Website Forge, and Gemini Live voice (clears automatically after 3 days).",
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.textSecondary
                     )
@@ -573,6 +594,57 @@ fun SettingsScreen(
                         }) { Text("Clear", color = colors.error) }
                     }
                     TextButton(onClick = { showKeyDialog = false }) {
+                        Text("Cancel", color = colors.textSecondary)
+                    }
+                }
+            }
+        )
+    }
+
+    if (showYouTubeKeyDialog) {
+        AlertDialog(
+            onDismissRequest = { showYouTubeKeyDialog = false },
+            containerColor = colors.surfaceRaised,
+            title = { Text("YouTube Data API Key", color = colors.textPrimary) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(NovaSpacing.sm)) {
+                    Text(
+                        text = "Enter your YouTube Data API v3 key. It is encrypted with Android Keystore on this device and used when you ask to play a song so the first matching video opens directly in YouTube.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textSecondary
+                    )
+                    NovaTextField(
+                        value = youTubeKeyDraft,
+                        onValueChange = { youTubeKeyDraft = it },
+                        placeholder = "AIza...",
+                        isPassword = true
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        YouTubeApiKeyStore.saveKey(context, youTubeKeyDraft)
+                        hasYouTubeKey = YouTubeApiKeyStore.hasKey(context)
+                        showYouTubeKeyDialog = false
+                    },
+                    modifier = Modifier.testTag("youtube_api_key_save_button")
+                ) { Text("Save", color = colors.accent) }
+            },
+            dismissButton = {
+                Row {
+                    if (hasYouTubeKey) {
+                        TextButton(
+                            onClick = {
+                                YouTubeApiKeyStore.clearKey(context)
+                                hasYouTubeKey = false
+                                youTubeKeyDraft = ""
+                                showYouTubeKeyDialog = false
+                            },
+                            modifier = Modifier.testTag("youtube_api_key_clear_button")
+                        ) { Text("Clear", color = colors.error) }
+                    }
+                    TextButton(onClick = { showYouTubeKeyDialog = false }) {
                         Text("Cancel", color = colors.textSecondary)
                     }
                 }

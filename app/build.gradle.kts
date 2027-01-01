@@ -1,7 +1,6 @@
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.kotlin.compose)
-  alias(libs.plugins.google.services)
 }
 
 android {
@@ -101,10 +100,6 @@ dependencies {
   implementation(libs.androidx.datastore.preferences)
   implementation(libs.okhttp)
   implementation(libs.androidx.webkit)
-  implementation(platform(libs.firebase.bom))
-  implementation(libs.firebase.ai)
-  implementation(libs.firebase.appcheck.recaptcha)
-  implementation(libs.firebase.appcheck.debug)
 
   testImplementation(libs.junit)
   testImplementation(libs.kotlinx.coroutines.test)

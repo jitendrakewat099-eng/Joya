@@ -119,8 +119,15 @@ object ActionExecutor {
             "get_frequent_callers" -> CommonToolHandlers.getFrequentCallers(context)
             "open_google_search" -> CommonToolHandlers.openGoogleSearch(context, args)
             "get_storage_status" -> MediaAndStoreHandlers.getStorageStatus()
-            "play_youtube_video" -> MediaAndStoreHandlers.openYouTubeQuery(context, args.optString("query"))
-            "play_music" -> MediaAndStoreHandlers.playMusicQuery(context, args.optString("query"))
+            "play_youtube_video" -> MediaAndStoreHandlers.playYouTubeSong(context, args.optString("query"))
+            "play_music" -> {
+                val query = args.optString("query")
+                if (com.Lia.assistant.data.YouTubeApiKeyStore.hasKey(context)) {
+                    MediaAndStoreHandlers.playYouTubeSong(context, query)
+                } else {
+                    MediaAndStoreHandlers.playMusicQuery(context, query)
+                }
+            }
             "download_app" -> MediaAndStoreHandlers.downloadAppFromPlayStore(
                 context,
                 args.optString("app_name"),

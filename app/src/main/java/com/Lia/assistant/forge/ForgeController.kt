@@ -11,7 +11,6 @@ import androidx.core.app.NotificationCompat
 import com.Lia.assistant.MainActivity
 import com.Lia.assistant.R
 import com.Lia.assistant.data.ApiKeyStore
-import com.Lia.assistant.voice.FirebaseAiChatClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -109,8 +108,7 @@ object ForgeController {
     fun start(context: Context, prompt: String, isEdit: Boolean = false): ForgeStartResult {
         val ctx = context.applicationContext
         if (_state.value.phase == ForgePhase.BUILDING) return ForgeStartResult.Busy
-        val useServerAi = FirebaseAiChatClient.isAvailable()
-        if (!useServerAi && !ApiKeyStore.hasKey(ctx)) return ForgeStartResult.MissingKey
+        if (!ApiKeyStore.hasKey(ctx)) return ForgeStartResult.MissingKey
         if (!isOnline(ctx)) return ForgeStartResult.Offline
 
         val cleanPrompt = prompt.trim()
@@ -156,11 +154,7 @@ object ForgeController {
 
         buildJob?.cancel()
         buildJob = scope.launch {
-            val streamFlow = if (useServerAi) {
-                FirebaseAiChatClient.streamWebsite(systemPrompt)
-            } else {
-                WebsiteForgeClient.streamWebsite(apiKey, systemPrompt)
-            }
+            val streamFlow = WebsiteForgeClient.streamWebsite(apiKey, systemPrompt)
             streamFlow.collect { event ->
                 when (event) {
                     is ForgeStreamEvent.Retrying -> {

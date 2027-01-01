@@ -4,7 +4,6 @@ import android.content.Context
 import com.Lia.assistant.data.ApiKeyStore
 import com.Lia.assistant.voice.ChatReplyResult
 import com.Lia.assistant.voice.ChatTurn
-import com.Lia.assistant.voice.FirebaseAiChatClient
 import com.Lia.assistant.voice.GeminiTextClient
 import com.Lia.assistant.voice.WebSearchService
 import kotlinx.coroutines.CoroutineScope
@@ -189,8 +188,7 @@ object DeepResearchEngine {
 
         emit(ResearchStage.WRITE, 0.72f, "Drafting structured research report...", citations)
 
-        val useServerAi = FirebaseAiChatClient.isAvailable()
-        if (!useServerAi && apiKey.isBlank()) {
+        if (apiKey.isBlank()) {
             val rawReport = buildString {
                 appendLine("# Research Brief: $query")
                 appendLine()
@@ -222,11 +220,7 @@ object DeepResearchEngine {
             "Never invent sources or URLs not present in the provided list. Language: $languageCode."
 
         val userPrompt = "Topic: $query\n\nCollected Sources:\n$sourceDigest"
-        val writeResult = if (useServerAi) {
-            FirebaseAiChatClient.reply(sysPrompt, listOf(ChatTurn(true, userPrompt)))
-        } else {
-            GeminiTextClient.reply(apiKey, sysPrompt, listOf(ChatTurn(true, userPrompt)))
-        }
+        val writeResult = GeminiTextClient.reply(apiKey, sysPrompt, listOf(ChatTurn(true, userPrompt)))
         when (writeResult) {
             is ChatReplyResult.Error -> {
                 _state.value = ResearchState(

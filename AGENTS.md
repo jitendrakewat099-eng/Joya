@@ -4,12 +4,12 @@
 **Joya** (`com.Lia.assistant`) is a 24/7 native Android AI voice & chat companion built with Kotlin and Jetpack Compose.
 It combines:
 - Real-time bi-directional PCM16 audio streaming over WebSocket to the **Gemini Live API** (`models/gemini-live-1` primary with resilient failover to `gemini-live-duplex-1`, `gemini-4-live`, `gemini-2.5-flash-native-audio-preview-12-2025`, and `gemini-3.1-flash-live-preview`).
-- Server-side **Firebase AI Logic** (`Firebase.ai` with App Check) for typed chat, deep research, and Website Forge without exposing API keys on the device.
+- Direct **Gemini REST & Streaming** (`GeminiTextClient` / `WebsiteForgeClient`) for typed chat, deep research, and Website Forge using the user's Gemini API key stored locally in Settings.
 - Dual build flavors: `direct` (full device automation via Accessibility & NotificationListener) and `play` (Google Play policy-compliant edition).
 - **Important naming rule:** Keep the app name **`Joya`** in `metadata.json` and `app/src/main/res/values/strings.xml`.
 
 ## Key Files
-- `app/src/main/java/com/Lia/assistant/MainActivity.kt` — App entry point, App Check initialization, splash/lock overlays, and Compose root.
+- `app/src/main/java/com/Lia/assistant/MainActivity.kt` — App entry point, splash/lock overlays, wake standby resume, and Compose root.
 - `app/src/main/java/com/Lia/assistant/voice/GeminiLiveClient.kt` — Gemini Live WebSocket client, PCM16 streaming, cooldown-aware multi-model failover.
 - `app/src/main/java/com/Lia/assistant/voice/LiveAudioIO.kt` — Thread-safe `AudioRecord` / `AudioTrack` PCM16 engine with `VOICE_COMMUNICATION`, hardware AEC/NS/AGC, speakerphone routing, and 300ms barge-in echo gate.
 - `app/src/main/java/com/Lia/assistant/voice/VoiceSessionManager.kt` — Live session lifecycle, reconnect logic, tool dispatch, and mode/memory prompt wiring.
@@ -23,7 +23,7 @@ It combines:
 - `app/src/main/java/com/Lia/assistant/data/NovaPreferences.kt` — Local preferences store (auto-read notifications defaults to `false`).
 - `app/src/main/java/com/Lia/assistant/ui/screens/home/HomeScreen.kt` — Outer/front screen displaying the glowing owner portrait hero orb and live controls.
 - `app/src/main/java/com/Lia/assistant/ui/screens/voice/VoiceScreen.kt` — Fullscreen dark voice stage with animated orb and waveform visualizer.
-- `app/src/main/java/com/Lia/assistant/ui/screens/chat/ChatScreen.kt` — Mode-aware chat screen wired to server-side `Firebase.ai`.
+- `app/src/main/java/com/Lia/assistant/ui/screens/chat/ChatScreen.kt` — Mode-aware chat screen wired directly to `GeminiTextClient`.
 - `app/src/main/java/com/Lia/assistant/ui/screens/onboarding/OnboardingScreen.kt` — First-run onboarding including live Permissions Onboarding (`RECORD_AUDIO`, `READ_CONTACTS`, `CALL_PHONE`, `POST_NOTIFICATIONS`).
 
 ## Build & Test Command
